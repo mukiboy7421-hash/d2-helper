@@ -8,9 +8,6 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: d2-helper
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -26,11 +23,18 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon --stacktrace
+      - name: Find project folder and Build Debug APK
+        run: |
+          SETTINGS_FILE=$(find . -name "settings.gradle.kts" | head -n 1)
+          echo "Found settings at: $SETTINGS_FILE"
+          PROJECT_DIR=$(dirname "$SETTINGS_FILE")
+          cd "$PROJECT_DIR"
+          ls -la
+          gradle assembleDebug --no-daemon --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/app-debug.apk"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: d2-helper-apk
-          path: d2-helper/app/build/outputs/apk/debug/app-debug.apk
+          path: app-debug.apk
