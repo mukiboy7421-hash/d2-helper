@@ -23,6 +23,7 @@ import androidx.core.app.NotificationCompat
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlin.math.abs
 
 class ScreenMonitorService : Service() {
 
@@ -30,6 +31,9 @@ class ScreenMonitorService : Service() {
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_DATA = "data"
         private const val CHANNEL_ID = "d2_helper_monitor"
+        // Top-right glove / interact / pickup button calibrated from your screenshot
+        private const val PICKUP_BTN_X = 0.95f
+        private const val PICKUP_BTN_Y = 0.34f
     }
 
     private var projection: MediaProjection? = null
@@ -41,10 +45,14 @@ class ScreenMonitorService : Service() {
     private var lastPotionTime = 0L
     private var lastOcrTime = 0L
     private var lastActionTime = 0L
+    private var lastPickupTime = 0L
     private var blockAttackUntil = 0L
+    private var sawGoldRecentlyUntil = 0L
     private var stepCounter = 0
     private var walkAngleIndex = 0
     private var ocrBusy = false
+    private var lastCenterSignature: IntArray? = null
+    private var stuckCount = 0
 
     private val walkAngles = doubleArrayOf(
         0.0,
@@ -61,7 +69,7 @@ class ScreenMonitorService : Service() {
         override fun run() {
             if (AppState.isRunning) {
                 processLatestFrame()
-                runAutoWalkAttack()
+                runAutoWalkAttackLoot()
             }
             handler.postDelayed(this, 350L)
         }
@@ -101,7 +109,7 @@ class ScreenMonitorService : Service() {
         }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("D2 Helper กำลังทำงาน")
-            .setContentText("เดินตี + ปั้มเลือด + เช็กชื่อมอน/NPC")
+            .setContentText("เดินทั้งแมพ + ตี + เก็บของ/เงิน + ปั้มเลือด")
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .build()
     }
@@ -127,24 +135,46 @@ class ScreenMonitorService : Service() {
         )
     }
 
-    private fun runAutoWalkAttack() {
+    private fun runAutoWalkAttackLoot() {
         val svc = HelperAccessibilityService.instance ?: return
         val now = System.currentTimeMillis()
-        if (now - lastActionTime < 1050L) return
+        if (now - lastActionTime < 1000L) return
         lastActionTime = now
+
+        // Periodic item/gold pickup according to toggles
+        val goldAllowed = HelperAccessibilityService.lootGoldEnabled
+        val itemsAllowed = HelperAccessibilityService.lootItemsEnabled
+        val sawGold = now < sawGoldRecentlyUntil
+        if (now - lastPickupTime > 2200L) {
+            if (sawGold && goldAllowed) {
+                lastPickupTime = now
+                svc.tapNormalized(PICKUP_BTN_X, PICKUP_BTN_Y)
+                AppState.lastStatus = "เก็บเงิน!"
+                svc.updateHud()
+                return
+            } else if (!sawGold && itemsAllowed) {
+                lastPickupTime = now
+                svc.tapNormalized(PICKUP_BTN_X, PICKUP_BTN_Y)
+                AppState.lastStatus = "เก็บของ!"
+                svc.updateHud()
+                return
+            }
+        }
 
         val blocked = now < blockAttackUntil
         stepCounter++
 
         if (HelperAccessibilityService.autoWalkEnabled && (blocked || stepCounter % 3 == 0)) {
             val angle = walkAngles[walkAngleIndex % walkAngles.size]
-            walkAngleIndex++
-            svc.dragJoystick(angle, 750L)
-            if (blocked) {
-                AppState.lastStatus = "เลี่ยง NPC/มอน"
+            if (stuckCount >= 2) {
+                walkAngleIndex += 3
+                stuckCount = 0
+                AppState.lastStatus = "หลบกำแพง!"
             } else {
-                AppState.lastStatus = "กำลังเดินหา..."
+                AppState.lastStatus = if (blocked) "เลี่ยง NPC/มอน" else "กำลังเดินสำรวจ"
+                if (stepCounter % 9 == 0) walkAngleIndex++
             }
+            svc.dragJoystick(angle, 780L)
             svc.updateHud()
             return
         }
@@ -174,6 +204,7 @@ class ScreenMonitorService : Service() {
             bitmap.copyPixelsFromBuffer(buffer)
 
             checkHpAndPotion(bitmap)
+            checkStuckMovement(bitmap)
 
             val now = System.currentTimeMillis()
             if (!ocrBusy && now - lastOcrTime > 1000L) {
@@ -186,6 +217,34 @@ class ScreenMonitorService : Service() {
         } finally {
             image.close()
         }
+    }
+
+    private fun checkStuckMovement(bitmap: Bitmap) {
+        if (!HelperAccessibilityService.autoWalkEnabled) return
+        val sig = IntArray(16)
+        var idx = 0
+        for (gx in 0..3) {
+            for (gy in 0..3) {
+                val px = (bitmap.width * (0.30f + gx * 0.13f)).toInt().coerceIn(0, bitmap.width - 1)
+                val py = (bitmap.height * (0.35f + gy * 0.10f)).toInt().coerceIn(0, bitmap.height - 1)
+                val c = bitmap.getPixel(px, py)
+                sig[idx++] = (Color.red(c) + Color.green(c) + Color.blue(c)) / 3
+            }
+        }
+        val prev = lastCenterSignature
+        if (prev != null) {
+            var diff = 0
+            for (i in sig.indices) {
+                diff += abs(sig[i] - prev[i])
+            }
+            val avgDiff = diff / sig.size
+            if (avgDiff < 4) {
+                stuckCount++
+            } else {
+                stuckCount = 0
+            }
+        }
+        lastCenterSignature = sig
     }
 
     private fun checkHpAndPotion(bitmap: Bitmap) {
@@ -224,7 +283,7 @@ class ScreenMonitorService : Service() {
     private fun runOcr(fullBitmap: Bitmap) {
         ocrBusy = true
         try {
-            val cropHeight = (fullBitmap.height * 0.33f).toInt().coerceAtLeast(120)
+            val cropHeight = (fullBitmap.height * 0.36f).toInt().coerceAtLeast(120)
             val topCrop = Bitmap.createBitmap(fullBitmap, 0, 0, fullBitmap.width, cropHeight)
             fullBitmap.recycle()
 
@@ -251,6 +310,10 @@ class ScreenMonitorService : Service() {
     private fun evaluateDetectedText(rawText: String) {
         val lower = rawText.lowercase()
         val now = System.currentTimeMillis()
+
+        if (lower.contains("gold") || lower.contains("ทอง")) {
+            sawGoldRecentlyUntil = now + 2200L
+        }
 
         if (lower.contains("nightmare")) {
             AppState.difficulty = "Nightmare"
