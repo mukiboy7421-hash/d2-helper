@@ -1,0 +1,156 @@
+{
+  "version": "1.0",
+  "note": "Offline Diablo II Area & Monster database (Act 1 starter). Edit on GitHub to add Acts 2-5.",
+  "npcs": [
+    "Akara", "Charsi", "Deckard Cain", "Gheed", "Kashya", "Warriv",
+    "Flavie", "Tyrael", "Atma", "Drognan", "Elzix", "Fara", "Geglash",
+    "Greiz", "Jerhyn", "Lysander", "Meshif", "Alkor", "Asheara",
+    "Hratli", "Natalya", "Ormus", "Halbu", "Jamella", "Anya", "Larzuk",
+    "Malah", "Nihlathak", "Qual-Kehk"
+  ],
+  "acts": [
+    {
+      "act": 1,
+      "name": "Act I - Sightless Eye",
+      "areas": [
+        {
+          "id": "rogue_encampment",
+          "name": "Rogue Encampment",
+          "alvl": {"Normal": 0, "Nightmare": 0, "Hell": 0},
+          "npcs": ["Akara", "Charsi", "Deckard Cain", "Gheed", "Kashya", "Warriv"],
+          "monsters": []
+        },
+        {
+          "id": "blood_moor",
+          "name": "Blood Moor",
+          "alvl": {"Normal": 1, "Nightmare": 36, "Hell": 67},
+          "npcs": [],
+          "monsters": [
+            {"name": "Fallen", "note": "Melee / Runs when leader dies"},
+            {"name": "Fallen Shaman", "note": "Revives Fallen / Firebolt"},
+            {"name": "Zombie", "note": "Slow melee"},
+            {"name": "Quill Rat", "note": "Ranged spikes"}
+          ]
+        },
+        {
+          "id": "den_of_evil",
+          "name": "Den of Evil",
+          "alvl": {"Normal": 1, "Nightmare": 36, "Hell": 79},
+          "npcs": [],
+          "monsters": [
+            {"name": "Fallen", "note": "Quest area"},
+            {"name": "Fallen Shaman", "note": "Revives Fallen"},
+            {"name": "Zombie", "note": "Slow melee"},
+            {"name": "Gargantuan Beast", "note": "Heavy melee"},
+            {"name": "Corpsefire", "note": "Super Unique Zombie"}
+          ]
+        },
+        {
+          "id": "cold_plains",
+          "name": "Cold Plains",
+          "alvl": {"Normal": 2, "Nightmare": 36, "Hell": 68},
+          "npcs": ["Flavie"],
+          "monsters": [
+            {"name": "Fallen", "note": "Melee"},
+            {"name": "Fallen Shaman", "note": "Revives Fallen"},
+            {"name": "Dark Hunter", "note": "Fast melee"},
+            {"name": "Dark Spearwoman", "note": "Melee"},
+            {"name": "Gargantuan Beast", "note": "Heavy melee"},
+            {"name": "Bishibosh", "note": "Super Unique Fallen Shaman"}
+          ]
+        },
+        {
+          "id": "burial_grounds",
+          "name": "Burial Grounds",
+          "alvl": {"Normal": 3, "Nightmare": 36, "Hell": 80},
+          "npcs": [],
+          "monsters": [
+            {"name": "Skeleton", "note": "Undead melee"},
+            {"name": "Hungry Dead", "note": "Undead melee"},
+            {"name": "Blood Raven", "note": "Quest Boss (Lightning/Arrow)"}
+          ]
+        },
+        {
+          "id": "stony_field",
+          "name": "Stony Field",
+          "alvl": {"Normal": 4, "Nightmare": 37, "Hell": 68},
+          "npcs": [],
+          "monsters": [
+            {"name": "Carver", "note": "Fallen family"},
+            {"name": "Carver Shaman", "note": "Revives Carvers"},
+            {"name": "Foul Crow", "note": "Fast flying"},
+            {"name": "Moon Clan", "note": "Melee"},
+            {"name": "Skeleton Archer", "note": "Ranged"},
+            {"name": "Rakanishu", "note": "Super Unique (Lightning Enchanted)"}
+          ]
+        },
+        {
+          "id": "tristram",
+          "name": "Tristram",
+          "alvl": {"Normal": 6, "Nightmare": 39, "Hell": 76},
+          "npcs": ["Deckard Cain"],
+          "monsters": [
+            {"name": "Carver", "note": "Fallen family"},
+            {"name": "Carver Shaman", "note": "Revives Carvers"},
+            {"name": "Night Clan", "note": "Melee"},
+            {"name": "Skeleton", "note": "Melee"},
+            {"name": "Skeleton Archer", "note": "Ranged"},
+            {"name": "Griswold", "note": "Super Unique (Cursed)"}
+          ]
+        },
+        {
+          "id": "dark_wood",
+          "name": "Dark Wood",
+          "alvl": {"Normal": 5, "Nightmare": 38, "Hell": 68},
+          "npcs": [],
+          "monsters": [
+            {"name": "Carver", "note": "Melee"},
+            {"name": "Carver Shaman", "note": "Revives Carvers"},
+            {"name": "Dark Hunter", "note": "Melee"},
+            {"name": "Dark Ranger", "note": "Ranged"},
+            {"name": "Brute", "note": "Heavy melee"},
+            {"name": "Treehead Woodfist", "note": "Super Unique Brute"}
+          ]
+        },
+        {
+          "id": "black_marsh",
+          "name": "Black Marsh",
+          "alvl": {"Normal": 6, "Nightmare": 38, "Hell": 69},
+          "npcs": [],
+          "monsters": [
+            {"name": "Devilkin", "note": "Fallen family"},
+            {"name": "Devilkin Shaman", "note": "Revives Devilkin"},
+            {"name": "Blood Clan", "note": "Melee"},
+            {"name": "Brute", "note": "Heavy melee"},
+            {"name": "Dark Stalker", "note": "Fast melee"}
+          ]
+        },
+        {
+          "id": "forgotten_tower_5",
+          "name": "Tower Cellar Level 5",
+          "alvl": {"Normal": 7, "Nightmare": 42, "Hell": 79},
+          "npcs": [],
+          "monsters": [
+            {"name": "Ghost", "note": "Mana burn / Physical immune in Hell"},
+            {"name": "Dark Stalker", "note": "Fast melee"},
+            {"name": "Blood Clan", "note": "Melee"},
+            {"name": "The Countess", "note": "Boss (Drops Runes)"}
+          ]
+        },
+        {
+          "id": "catacombs_4",
+          "name": "Catacombs Level 4",
+          "alvl": {"Normal": 12, "Nightmare": 43, "Hell": 73},
+          "npcs": [],
+          "monsters": [
+            {"name": "Afflicted", "note": "Lightning balls"},
+            {"name": "Dark One", "note": "Fallen family"},
+            {"name": "Dark Shaman", "note": "Revives Dark Ones"},
+            {"name": "Ghoul", "note": "Melee / Fire"},
+            {"name": "Andariel", "note": "Act 1 Boss (Strong Poison)"}
+          ]
+        }
+      ]
+    }
+  ]
+}
