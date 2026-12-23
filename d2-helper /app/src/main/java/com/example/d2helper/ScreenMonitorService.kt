@@ -44,6 +44,12 @@ class ScreenMonitorService : Service() {
     private var ocrBusy = false
     private var lastCenterSignature: IntArray? = null
 
+    private val itemKeywords = listOf(
+        "potion", "scroll", "ring", "amulet", "rune", "gem", "charm",
+        "sword", "axe", "bow", "helm", "armor", "shield", "boots",
+        "gloves", "belt", "wand", "staff", "cap", "sash", "key", "tome"
+    )
+
     private val loop = object : Runnable {
         override fun run() {
             if (AppState.isRunning) {
@@ -87,7 +93,7 @@ class ScreenMonitorService : Service() {
         }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("D2 Helper ${HelperAccessibilityService.APP_VERSION}")
-            .setContentText("เช็กเลือด + ชื่อมอน/NPC + หลบกำแพง")
+            .setContentText("เช็กเลือด + ชื่อมอน/NPC + เก็บของตรงตามติ๊ก")
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .build()
     }
@@ -200,8 +206,7 @@ class ScreenMonitorService : Service() {
         val now = System.currentTimeMillis()
         if (approxPct < AppState.hpThreshold && now - lastPotionTime > AppState.potionCooldownMs) {
             lastPotionTime = now
-            HelperAccessibilityService.instance?.tapNormalized(AppState.potionBtnX, AppState.potionBtnY)
-            AppState.lastStatus = "กดปั้มเลือด!"
+            HelperAccessibilityService.instance?.tapNormalized(AppState.potionBtnX, AppState.potionBtnY, "ปั้มเลือด")
         }
         HelperAccessibilityService.instance?.updateHud()
     }
@@ -209,22 +214,23 @@ class ScreenMonitorService : Service() {
     private fun runOcr(fullBitmap: Bitmap) {
         ocrBusy = true
         try {
-            val cropHeight = (fullBitmap.height * 0.36f).toInt().coerceAtLeast(120)
-            val topCrop = Bitmap.createBitmap(fullBitmap, 0, 0, fullBitmap.width, cropHeight)
+            // Read whole visible playfield (avoiding bottom bar) so drops and map name are seen
+            val cropHeight = (fullBitmap.height * 0.78f).toInt().coerceAtLeast(160)
+            val crop = Bitmap.createBitmap(fullBitmap, 0, 0, fullBitmap.width, cropHeight)
             fullBitmap.recycle()
 
-            val input = InputImage.fromBitmap(topCrop, 0)
+            val input = InputImage.fromBitmap(crop, 0)
             recognizer.process(input)
                 .addOnSuccessListener { result ->
                     val text = result.text.trim()
                     if (text.isNotEmpty()) {
                         evaluateDetectedText(text)
                     }
-                    topCrop.recycle()
+                    crop.recycle()
                     ocrBusy = false
                 }
                 .addOnFailureListener {
-                    topCrop.recycle()
+                    crop.recycle()
                     ocrBusy = false
                 }
         } catch (_: Exception) {
@@ -237,8 +243,16 @@ class ScreenMonitorService : Service() {
         val lower = rawText.lowercase()
         val now = System.currentTimeMillis()
 
-        if (lower.contains("gold") || lower.contains("ทอง")) {
+        if (HelperAccessibilityService.lootGoldEnabled &&
+            (lower.contains("gold") || lower.contains("coin") || lower.contains("ทอง"))
+        ) {
             HelperAccessibilityService.sawGoldRecentlyUntil = now + 2200L
+        }
+
+        if (HelperAccessibilityService.lootItemsEnabled &&
+            itemKeywords.any { lower.contains(it) }
+        ) {
+            HelperAccessibilityService.sawItemRecentlyUntil = now + 2200L
         }
 
         if (lower.contains("nightmare")) {
@@ -262,7 +276,7 @@ class ScreenMonitorService : Service() {
 
         val matchedNpc = MonsterDatabase.allNpcs.firstOrNull { lower.contains(it.lowercase()) }
         if (matchedNpc != null) {
-            HelperAccessibilityService.blockAttackUntil = now + 2500L
+            HelperAccessibilityService.blockAttackUntil = now + 2200L
             AppState.lastDetectedText = "NPC: $matchedNpc"
             AppState.lastStatus = "หยุดตี (เจอ NPC)"
             HelperAccessibilityService.instance?.updateHud()
@@ -278,7 +292,7 @@ class ScreenMonitorService : Service() {
                 HelperAccessibilityService.blockAttackUntil = 0L
                 AppState.lastStatus = "กำลังตี ${matchedMonster.name} ✓"
             } else {
-                HelperAccessibilityService.blockAttackUntil = now + 2200L
+                HelperAccessibilityService.blockAttackUntil = now + 2000L
                 AppState.lastStatus = "ข้าม (ไม่ได้ติ๊ก)"
             }
             HelperAccessibilityService.instance?.updateHud()
