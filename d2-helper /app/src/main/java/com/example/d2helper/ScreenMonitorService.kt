@@ -1,0 +1,254 @@
+package com.example.d2helper
+
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import androidx.core.app.NotificationCompat
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+
+class ScreenMonitorService : Service() {
+
+    companion object {
+        const val EXTRA_RESULT_CODE = "result_code"
+        const val EXTRA_DATA = "data"
+        private const val CHANNEL_ID = "d2_helper_monitor"
+    }
+
+    private var projection: MediaProjection? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var imageReader: ImageReader? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+
+    private var lastPotionTime = 0L
+    private var lastOcrTime = 0L
+    private var ocrBusy = false
+
+    private val loop = object : Runnable {
+        override fun run() {
+            if (AppState.isRunning) {
+                processLatestFrame()
+            }
+            handler.postDelayed(this, 350L)
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        MonsterDatabase.load(this)
+        AppState.loadPrefs(this)
+        startForeground(1, buildNotification())
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val code = intent?.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+            ?: Activity.RESULT_CANCELED
+        @Suppress("DEPRECATION")
+        val data = intent?.getParcelableExtra<Intent>(EXTRA_DATA)
+
+        if (code == Activity.RESULT_OK && data != null) {
+            setupProjection(code, data)
+            handler.removeCallbacks(loop)
+            handler.post(loop)
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun buildNotification(): Notification {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val ch = NotificationChannel(
+                CHANNEL_ID,
+                "D2 Helper Monitor",
+                NotificationManager.IMPORTANCE_LOW
+            )
+            getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
+        }
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("D2 Helper กำลังทำงาน")
+            .setContentText("คอยเช็กเลือดและชื่อมอน/NPC")
+            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .build()
+    }
+
+    private fun setupProjection(code: Int, data: Intent) {
+        val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        projection = mgr.getMediaProjection(code, data)
+        val dm = resources.displayMetrics
+        val w = dm.widthPixels
+        val h = dm.heightPixels
+        val dpi = dm.densityDpi
+
+        imageReader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
+        virtualDisplay = projection?.createVirtualDisplay(
+            "D2Monitor",
+            w,
+            h,
+            dpi,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            imageReader?.surface,
+            null,
+            handler
+        )
+    }
+
+    private fun processLatestFrame() {
+        val reader = imageReader ?: return
+        val image = reader.acquireLatestImage() ?: return
+        try {
+            val plane = image.planes[0]
+            val buffer = plane.buffer
+            val pixelStride = plane.pixelStride
+            val rowStride = plane.rowStride
+            val rowPadding = rowStride - pixelStride * image.width
+
+            val bitmap = Bitmap.createBitmap(
+                image.width + rowPadding / pixelStride,
+                image.height,
+                Bitmap.Config.ARGB_8888
+            )
+            bitmap.copyPixelsFromBuffer(buffer)
+
+            checkHpAndPotion(bitmap)
+
+            val now = System.currentTimeMillis()
+            if (!ocrBusy && now - lastOcrTime > 1200L) {
+                lastOcrTime = now
+                runOcr(bitmap)
+            } else {
+                bitmap.recycle()
+            }
+        } catch (_: Exception) {
+        } finally {
+            image.close()
+        }
+    }
+
+    private fun checkHpAndPotion(bitmap: Bitmap) {
+        val cx = (AppState.hpOrbX * bitmap.width).toInt().coerceIn(5, bitmap.width - 6)
+        val cy = (AppState.hpOrbY * bitmap.height).toInt().coerceIn(5, bitmap.height - 6)
+
+        var redCount = 0
+        var total = 0
+        for (dx in -4..4 step 2) {
+            for (dy in -4..4 step 2) {
+                val p = bitmap.getPixel(cx + dx, cy + dy)
+                val r = Color.red(p)
+                val g = Color.green(p)
+                val b = Color.blue(p)
+                total++
+                if (r > 130 && r > g * 1.6 && r > b * 1.6) {
+                    redCount++
+                }
+            }
+        }
+
+        val approxPct = if (total > 0) (redCount * 100) / total else 100
+        AppState.lastHpPercent = approxPct
+
+        val now = System.currentTimeMillis()
+        if (approxPct < AppState.hpThreshold && now - lastPotionTime > AppState.potionCooldownMs) {
+            lastPotionTime = now
+            HelperAccessibilityService.instance?.tapNormalized(AppState.potionBtnX, AppState.potionBtnY)
+            AppState.lastStatus = "กดปั้มเลือด!"
+        }
+        HelperAccessibilityService.instance?.updateHud()
+    }
+
+    private fun runOcr(fullBitmap: Bitmap) {
+        ocrBusy = true
+        try {
+            val cropHeight = (fullBitmap.height * 0.25f).toInt().coerceAtLeast(100)
+            val topCrop = Bitmap.createBitmap(fullBitmap, 0, 0, fullBitmap.width, cropHeight)
+            fullBitmap.recycle()
+
+            val input = InputImage.fromBitmap(topCrop, 0)
+            recognizer.process(input)
+                .addOnSuccessListener { result ->
+                    val text = result.text.trim()
+                    if (text.isNotEmpty()) {
+                        evaluateDetectedText(text)
+                    }
+                    topCrop.recycle()
+                    ocrBusy = false
+                }
+                .addOnFailureListener {
+                    topCrop.recycle()
+                    ocrBusy = false
+                }
+        } catch (_: Exception) {
+            fullBitmap.recycle()
+            ocrBusy = false
+        }
+    }
+
+    private fun evaluateDetectedText(rawText: String) {
+        val lower = rawText.lowercase()
+
+        if (AppState.autoMapOcrEnabled) {
+            for (area in MonsterDatabase.areas) {
+                if (lower.contains(area.name.lowercase()) && area.id != AppState.currentAreaId) {
+                    AppState.currentAreaId = area.id
+                    AppState.savePrefs(this)
+                    HelperAccessibilityService.instance?.refreshMonsterList()
+                    break
+                }
+            }
+        }
+
+        val matchedNpc = MonsterDatabase.allNpcs.firstOrNull { lower.contains(it.lowercase()) }
+        if (matchedNpc != null) {
+            AppState.lastDetectedText = "NPC: $matchedNpc"
+            AppState.lastStatus = "หยุดตี (เจอ NPC)"
+            HelperAccessibilityService.instance?.updateHud()
+            return
+        }
+
+        val area = MonsterDatabase.areas.find { it.id == AppState.currentAreaId }
+        val matchedMonster = area?.monsters?.firstOrNull { lower.contains(it.name.lowercase()) }
+        if (matchedMonster != null) {
+            val selected = AppState.getSelectedMonsters(this, area.id)
+            AppState.lastDetectedText = "${matchedMonster.name} (Lv.${area.levelFor(AppState.difficulty)})"
+            if (selected.contains(matchedMonster.name)) {
+                AppState.lastStatus = "เป้าหมายตรง ✓"
+                if (AppState.autoAttackEnabled) {
+                    HelperAccessibilityService.instance?.tapNormalized(
+                        AppState.attackBtnX,
+                        AppState.attackBtnY
+                    )
+                }
+            } else {
+                AppState.lastStatus = "ข้าม (ไม่ได้ติ๊ก)"
+            }
+            HelperAccessibilityService.instance?.updateHud()
+        }
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(loop)
+        virtualDisplay?.release()
+        imageReader?.close()
+        projection?.stop()
+        recognizer.close()
+        super.onDestroy()
+    }
+}
