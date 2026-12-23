@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -26,15 +29,14 @@ jobs:
       - name: Find project folder and Build Debug APK
         run: |
           SETTINGS_FILE=$(find . -name "settings.gradle.kts" | head -n 1)
-          echo "Found settings at: $SETTINGS_FILE"
           PROJECT_DIR=$(dirname "$SETTINGS_FILE")
           cd "$PROJECT_DIR"
-          ls -la
           gradle assembleDebug --no-daemon --stacktrace
           cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/app-debug.apk"
 
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
+      - name: Publish APK to Releases
+        uses: softprops/action-gh-release@v2
         with:
-          name: d2-helper-apk
-          path: app-debug.apk
+          tag_name: latest
+          name: D2 Helper APK
+          files: app-debug.apk
