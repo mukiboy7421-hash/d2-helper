@@ -5,6 +5,8 @@ import android.accessibilityservice.GestureDescription
 import android.graphics.Color
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -30,7 +32,7 @@ import kotlin.math.sin
 class HelperAccessibilityService : AccessibilityService() {
 
     companion object {
-        const val APP_VERSION = "v1.4"
+        const val APP_VERSION = "v1.7"
         private const val PICKUP_BTN_X = 0.95f
         private const val PICKUP_BTN_Y = 0.34f
 
@@ -40,7 +42,9 @@ class HelperAccessibilityService : AccessibilityService() {
         @Volatile var lootGoldEnabled: Boolean = true
         @Volatile var blockAttackUntil: Long = 0L
         @Volatile var sawGoldRecentlyUntil: Long = 0L
+        @Volatile var sawItemRecentlyUntil: Long = 0L
         @Volatile var stuckCount: Int = 0
+        @Volatile var walkDirectionMode: Int = 0 // 0=Auto sweep, 1=Right, 2=Down, 3=Left, 4=Up
     }
 
     private var windowManager: WindowManager? = null
@@ -56,16 +60,13 @@ class HelperAccessibilityService : AccessibilityService() {
 
     private var lastPickupTime = 0L
     private var stepCounter = 0
+    private var straightSteps = 0
     private var walkAngleIndex = 0
     private val walkAngles = doubleArrayOf(
-        0.0,
-        Math.PI * 0.25,
-        Math.PI * 0.5,
-        Math.PI * 0.75,
-        Math.PI,
-        Math.PI * 1.25,
-        Math.PI * 1.5,
-        Math.PI * 1.75
+        0.0,               // Right
+        Math.PI * 0.5,     // Down
+        Math.PI,           // Left
+        Math.PI * 1.5      // Up
     )
 
     private val autoLoop = object : Runnable {
@@ -111,22 +112,48 @@ class HelperAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun makeCircle(color: Int): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(color)
+            setStroke(3, Color.argb(200, 255, 255, 255))
+        }
+    }
+
+    private fun makePill(color: Int): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 60f
+            setColor(color)
+            setStroke(2, Color.argb(110, 255, 255, 255))
+        }
+    }
+
+    private fun makeRoundedRect(color: Int): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 28f
+            setColor(color)
+            setStroke(2, Color.argb(90, 255, 255, 255))
+        }
+    }
+
     private fun runStep() {
         val now = System.currentTimeMillis()
         val sawGold = now < sawGoldRecentlyUntil
+        val sawItem = now < sawItemRecentlyUntil
 
-        if (now - lastPickupTime > 2400L) {
+        // Strict loot check: ONLY press pickup when OCR actually sees a matching drop
+        if (now - lastPickupTime > 2000L) {
             if (sawGold && lootGoldEnabled) {
                 lastPickupTime = now
-                tapNormalized(PICKUP_BTN_X, PICKUP_BTN_Y)
-                AppState.lastStatus = "เก็บเงิน!"
-                updateHud()
+                sawGoldRecentlyUntil = 0L
+                tapNormalized(PICKUP_BTN_X, PICKUP_BTN_Y, "เก็บเงิน")
                 return
-            } else if (!sawGold && lootItemsEnabled) {
+            } else if (sawItem && lootItemsEnabled) {
                 lastPickupTime = now
-                tapNormalized(PICKUP_BTN_X, PICKUP_BTN_Y)
-                AppState.lastStatus = "เก็บของ!"
-                updateHud()
+                sawItemRecentlyUntil = 0L
+                tapNormalized(PICKUP_BTN_X, PICKUP_BTN_Y, "เก็บของ")
                 return
             }
         }
@@ -134,68 +161,113 @@ class HelperAccessibilityService : AccessibilityService() {
         val blocked = now < blockAttackUntil
         stepCounter++
 
-        if (autoWalkEnabled && (blocked || stepCounter % 2 == 0)) {
-            val angle = walkAngles[walkAngleIndex % walkAngles.size]
-            if (stuckCount >= 2) {
-                walkAngleIndex += 3
+        if (autoWalkEnabled && (blocked || stepCounter % 2 == 1)) {
+            if (walkDirectionMode in 1..4) {
+                walkAngleIndex = walkDirectionMode - 1
+            } else if (stuckCount >= 2) {
+                // Hit a wall/obstacle -> turn 90 degrees and reset counter
+                walkAngleIndex = (walkAngleIndex + 1) % walkAngles.size
                 stuckCount = 0
-                AppState.lastStatus = "หลบกำแพง!"
-            } else {
-                AppState.lastStatus = if (blocked) "เลี่ยง NPC/มอน" else "กำลังเดิน"
-                if (stepCounter % 6 == 0) walkAngleIndex++
+                straightSteps = 0
+                AppState.lastStatus = "หลบกำแพง"
+            } else if (straightSteps >= 8) {
+                // Walk long straight sweep before turning to cover the map
+                walkAngleIndex = (walkAngleIndex + 1) % walkAngles.size
+                straightSteps = 0
             }
-            dragJoystick(angle, 750L)
-            updateHud()
+
+            straightSteps++
+            val angle = walkAngles[walkAngleIndex % walkAngles.size]
+            val dirName = when (walkAngleIndex % walkAngles.size) {
+                0 -> "ขวา"
+                1 -> "ลง"
+                2 -> "ซ้าย"
+                else -> "ขึ้น"
+            }
+            AppState.lastStatus = if (blocked) "เลี่ยงNPC" else "เดิน$dirName"
+            dragJoystick(angle, 780L)
             return
         }
 
         if (!blocked) {
-            tapNormalized(AppState.attackBtnX, AppState.attackBtnY)
-            AppState.lastStatus = "กดตี!"
-            updateHud()
+            tapNormalized(AppState.attackBtnX, AppState.attackBtnY, "ตี")
+            uiHandler.postDelayed({
+                if (AppState.isRunning && System.currentTimeMillis() >= blockAttackUntil) {
+                    tapNormalized(AppState.attackBtnX, AppState.attackBtnY, "ตี")
+                }
+            }, 260L)
         }
     }
 
-    fun tapNormalized(nx: Float, ny: Float) {
+    fun tapNormalized(nx: Float, ny: Float, label: String = "แตะ") {
         val (w, h) = getScreenSize()
         val x = (nx.coerceIn(0.01f, 0.99f)) * w
         val y = (ny.coerceIn(0.01f, 0.99f)) * h
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 60))
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 80))
             .build()
-        dispatchGesture(gesture, null, null)
+        val ok = dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                AppState.lastStatus = "${label}OK"
+                updateHud()
+            }
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                AppState.lastStatus = "${label}ถูกบล็อก"
+                updateHud()
+            }
+        }, uiHandler)
+        if (!ok) {
+            AppState.lastStatus = "ส่งคำสั่งไม่สำเร็จ"
+            updateHud()
+        }
     }
 
-    fun dragJoystick(angleRad: Double, durationMs: Long = 750L) {
+    fun dragJoystick(angleRad: Double, durationMs: Long = 780L) {
         val (w, h) = getScreenSize()
         val sx = AppState.joyCenterX * w
         val sy = AppState.joyCenterY * h
-        val radiusX = 0.06f * w
-        val radiusY = 0.11f * h
+        val radiusX = 0.065f * w
+        val radiusY = 0.12f * h
         val ex = (sx + (cos(angleRad) * radiusX).toFloat()).coerceIn(10f, w - 10f)
         val ey = (sy + (sin(angleRad) * radiusY).toFloat()).coerceIn(10f, h - 10f)
 
         val path = Path().apply {
             moveTo(sx, sy)
             lineTo(ex, ey)
+            lineTo(ex + 1f, ey)
+            lineTo(ex, ey + 1f)
+            lineTo(ex - 1f, ey)
+            lineTo(ex, ey)
         }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
             .build()
-        dispatchGesture(gesture, null, null)
+        dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                updateHud()
+            }
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                AppState.lastStatus = "เดินถูกบล็อก"
+                updateHud()
+            }
+        }, uiHandler)
     }
 
     fun updateHud() {
         uiHandler.post {
-            val icon = if (AppState.isRunning) "■" else "▶"
-            toggleBtn?.text = icon
-            toggleBtn?.setBackgroundColor(
-                if (AppState.isRunning) Color.argb(230, 200, 120, 20)
-                else Color.argb(230, 40, 160, 80)
-            )
-            badgeText?.text = "$APP_VERSION | HP:${AppState.lastHpPercent}% | ${AppState.lastStatus}"
-            statusText?.text = "D2 Helper $APP_VERSION\nเป้าหมายล่าสุด: ${AppState.lastDetectedText}\nสถานะ: ${AppState.lastStatus}"
+            val btn = toggleBtn
+            if (btn != null) {
+                if (AppState.isRunning) {
+                    btn.text = "■"
+                    btn.background = makeCircle(Color.rgb(230, 120, 20))
+                } else {
+                    btn.text = "▶"
+                    btn.background = makeCircle(Color.rgb(32, 185, 95))
+                }
+            }
+            badgeText?.text = "$APP_VERSION | HP:${AppState.lastHpPercent}%\n${AppState.lastStatus}"
+            statusText?.text = "D2 Helper $APP_VERSION\nเป้าหมาย: ${AppState.lastDetectedText}\nสถานะ: ${AppState.lastStatus}"
         }
     }
 
@@ -260,25 +332,29 @@ class HelperAccessibilityService : AccessibilityService() {
 
                 val root = LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL
-                    setBackgroundColor(Color.argb(230, 20, 20, 28))
-                    setPadding(12, 10, 12, 10)
                 }
 
                 val bar = LinearLayout(ctx).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
+                    background = makePill(Color.argb(225, 18, 22, 32))
+                    setPadding(12, 10, 14, 10)
                 }
 
                 val toggle = Button(ctx).apply {
                     text = "▶"
+                    textSize = 20f
+                    typeface = Typeface.DEFAULT_BOLD
                     setTextColor(Color.WHITE)
-                    setBackgroundColor(Color.argb(235, 40, 160, 80))
-                    setPadding(24, 6, 24, 6)
+                    background = makeCircle(Color.rgb(32, 185, 95))
+                    layoutParams = LinearLayout.LayoutParams(108, 108)
+                    setPadding(0, 0, 0, 0)
                     setOnClickListener {
                         AppState.isRunning = !AppState.isRunning
                         uiHandler.removeCallbacks(autoLoop)
                         if (AppState.isRunning) {
-                            AppState.lastStatus = "เริ่มเดินตี"
+                            straightSteps = 0
+                            AppState.lastStatus = "เริ่มทำงาน"
                             uiHandler.post(autoLoop)
                         } else {
                             AppState.lastStatus = "หยุดพัก"
@@ -288,17 +364,21 @@ class HelperAccessibilityService : AccessibilityService() {
                 }
 
                 val badge = TextView(ctx).apply {
-                    text = "$APP_VERSION | HP:100% | พร้อม"
+                    text = "$APP_VERSION | HP:100%\nพร้อม"
                     setTextColor(Color.WHITE)
-                    textSize = 12f
-                    setPadding(14, 6, 14, 6)
+                    textSize = 11f
+                    setPadding(16, 4, 16, 4)
                 }
 
                 val expandBtn = Button(ctx).apply {
-                    text = "เมนู/มอน"
+                    text = "⚙"
+                    textSize = 17f
                     setTextColor(Color.WHITE)
-                    textSize = 11f
-                    setBackgroundColor(Color.argb(235, 60, 100, 180))
+                    background = makeCircle(Color.rgb(65, 105, 195))
+                    layoutParams = LinearLayout.LayoutParams(82, 82).apply {
+                        marginEnd = 10
+                    }
+                    setPadding(0, 0, 0, 0)
                     setOnClickListener {
                         isExpanded = !isExpanded
                         expandedPanel?.visibility = if (isExpanded) View.VISIBLE else View.GONE
@@ -308,8 +388,11 @@ class HelperAccessibilityService : AccessibilityService() {
 
                 val closeBtn = Button(ctx).apply {
                     text = "✕"
+                    textSize = 15f
                     setTextColor(Color.WHITE)
-                    setBackgroundColor(Color.argb(225, 130, 50, 50))
+                    background = makeCircle(Color.rgb(175, 55, 55))
+                    layoutParams = LinearLayout.LayoutParams(76, 76)
+                    setPadding(0, 0, 0, 0)
                     setOnClickListener { hideOverlay() }
                 }
 
@@ -321,7 +404,14 @@ class HelperAccessibilityService : AccessibilityService() {
                 val panel = LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL
                     visibility = View.GONE
-                    setPadding(8, 12, 8, 8)
+                    background = makeRoundedRect(Color.argb(230, 18, 22, 32))
+                    setPadding(20, 16, 20, 16)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        topMargin = 10
+                    }
                 }
 
                 val status = TextView(ctx).apply {
@@ -331,11 +421,24 @@ class HelperAccessibilityService : AccessibilityService() {
                 }
 
                 val walkSwitch = CheckBox(ctx).apply {
-                    text = "เดินวนอัตโนมัติ (หลบกำแพง)"
+                    text = "เดินกวาดแมพ (หลบกำแพง)"
                     setTextColor(Color.YELLOW)
                     textSize = 12f
                     isChecked = autoWalkEnabled
                     setOnCheckedChangeListener { _, checked -> autoWalkEnabled = checked }
+                }
+
+                val dirOptions = listOf("ทิศ: อัตโนมัติ (กวาด+หลบกำแพง)", "ทิศ: ขวา", "ทิศ: ลง", "ทิศ: ซ้าย", "ทิศ: ขึ้น")
+                val dirSpinner = Spinner(ctx).apply {
+                    adapter = ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, dirOptions)
+                    setSelection(walkDirectionMode)
+                    onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                        override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                            walkDirectionMode = position
+                            straightSteps = 0
+                        }
+                        override fun onNothingSelected(parent: AdapterView<*>?) {}
+                    }
                 }
 
                 val lootRow = LinearLayout(ctx).apply {
@@ -347,7 +450,10 @@ class HelperAccessibilityService : AccessibilityService() {
                     setTextColor(Color.rgb(180, 230, 255))
                     textSize = 12f
                     isChecked = lootItemsEnabled
-                    setOnCheckedChangeListener { _, checked -> lootItemsEnabled = checked }
+                    setOnCheckedChangeListener { _, checked ->
+                        lootItemsEnabled = checked
+                        if (!checked) sawItemRecentlyUntil = 0L
+                    }
                 }
 
                 val cbGold = CheckBox(ctx).apply {
@@ -355,7 +461,10 @@ class HelperAccessibilityService : AccessibilityService() {
                     setTextColor(Color.rgb(255, 220, 100))
                     textSize = 12f
                     isChecked = lootGoldEnabled
-                    setOnCheckedChangeListener { _, checked -> lootGoldEnabled = checked }
+                    setOnCheckedChangeListener { _, checked ->
+                        lootGoldEnabled = checked
+                        if (!checked) sawGoldRecentlyUntil = 0L
+                    }
                 }
 
                 lootRow.addView(cbItems)
@@ -394,93 +503,10 @@ class HelperAccessibilityService : AccessibilityService() {
                 val scroll = ScrollView(ctx).apply {
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
-                        280
+                        240
                     )
                     addView(listContainer)
                 }
 
                 panel.addView(status)
-                panel.addView(walkSwitch)
-                panel.addView(lootRow)
-                panel.addView(areaLv)
-                panel.addView(spinner)
-                panel.addView(scroll)
-
-                root.addView(bar)
-                root.addView(panel)
-
-                val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                } else {
-                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
-                }
-
-                val params = WindowManager.LayoutParams(
-                    WindowManager.LayoutParams.WRAP_CONTENT,
-                    WindowManager.LayoutParams.WRAP_CONTENT,
-                    overlayType,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                    PixelFormat.TRANSLUCENT
-                ).apply {
-                    gravity = Gravity.TOP or Gravity.START
-                    x = 40
-                    y = 140
-                }
-
-                var startX = 0
-                var startY = 0
-                var touchX = 0f
-                var touchY = 0f
-
-                badge.setOnTouchListener { _, event ->
-                    when (event.action) {
-                        MotionEvent.ACTION_DOWN -> {
-                            startX = params.x
-                            startY = params.y
-                            touchX = event.rawX
-                            touchY = event.rawY
-                            true
-                        }
-                        MotionEvent.ACTION_MOVE -> {
-                            params.x = startX + (event.rawX - touchX).toInt()
-                            params.y = startY + (event.rawY - touchY).toInt()
-                            windowManager?.updateViewLayout(root, params)
-                            true
-                        }
-                        else -> false
-                    }
-                }
-
-                overlayRoot = root
-                expandedPanel = panel
-                statusText = status
-                badgeText = badge
-                toggleBtn = toggle
-                monsterListLayout = listContainer
-                areaLevelText = areaLv
-
-                val wm = windowManager ?: (getSystemService(WINDOW_SERVICE) as WindowManager)
-                windowManager = wm
-                wm.addView(root, params)
-                refreshMonsterList()
-                updateHud()
-                Toast.makeText(this, "เปิดแถบลอย $APP_VERSION สำเร็จ!", Toast.LENGTH_SHORT).show()
-            } catch (e: Exception) {
-                Toast.makeText(this, "เปิดแถบลอยไม่สำเร็จ: ${e.message}", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-
-    fun hideOverlay() {
-        AppState.isRunning = false
-        uiHandler.removeCallbacks(autoLoop)
-        overlayRoot?.let {
-            try {
-                windowManager?.removeView(it)
-            } catch (_: Exception) {}
-        }
-        overlayRoot = null
-        expandedPanel = null
-    }
-}
+      
