@@ -40,12 +40,28 @@ class ScreenMonitorService : Service() {
 
     private var lastPotionTime = 0L
     private var lastOcrTime = 0L
+    private var lastActionTime = 0L
+    private var blockAttackUntil = 0L
+    private var stepCounter = 0
+    private var walkAngleIndex = 0
     private var ocrBusy = false
+
+    private val walkAngles = doubleArrayOf(
+        0.0,
+        Math.PI * 0.25,
+        Math.PI * 0.5,
+        Math.PI * 0.75,
+        Math.PI,
+        Math.PI * 1.25,
+        Math.PI * 1.5,
+        Math.PI * 1.75
+    )
 
     private val loop = object : Runnable {
         override fun run() {
             if (AppState.isRunning) {
                 processLatestFrame()
+                runAutoWalkAttack()
             }
             handler.postDelayed(this, 350L)
         }
@@ -85,7 +101,7 @@ class ScreenMonitorService : Service() {
         }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("D2 Helper กำลังทำงาน")
-            .setContentText("คอยเช็กเลือดและชื่อมอน/NPC")
+            .setContentText("เดินตี + ปั้มเลือด + เช็กชื่อมอน/NPC")
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .build()
     }
@@ -109,6 +125,35 @@ class ScreenMonitorService : Service() {
             null,
             handler
         )
+    }
+
+    private fun runAutoWalkAttack() {
+        val svc = HelperAccessibilityService.instance ?: return
+        val now = System.currentTimeMillis()
+        if (now - lastActionTime < 1050L) return
+        lastActionTime = now
+
+        val blocked = now < blockAttackUntil
+        stepCounter++
+
+        if (HelperAccessibilityService.autoWalkEnabled && (blocked || stepCounter % 3 == 0)) {
+            val angle = walkAngles[walkAngleIndex % walkAngles.size]
+            walkAngleIndex++
+            svc.dragJoystick(angle, 750L)
+            if (blocked) {
+                AppState.lastStatus = "เลี่ยง NPC/มอน"
+            } else {
+                AppState.lastStatus = "กำลังเดินหา..."
+            }
+            svc.updateHud()
+            return
+        }
+
+        if (!blocked && AppState.autoAttackEnabled) {
+            svc.tapNormalized(AppState.attackBtnX, AppState.attackBtnY)
+            AppState.lastStatus = "กดตี!"
+            svc.updateHud()
+        }
     }
 
     private fun processLatestFrame() {
@@ -179,7 +224,6 @@ class ScreenMonitorService : Service() {
     private fun runOcr(fullBitmap: Bitmap) {
         ocrBusy = true
         try {
-            // Expanded to 33% height so top-right "COLD PLAINS / NORMAL" is fully visible
             val cropHeight = (fullBitmap.height * 0.33f).toInt().coerceAtLeast(120)
             val topCrop = Bitmap.createBitmap(fullBitmap, 0, 0, fullBitmap.width, cropHeight)
             fullBitmap.recycle()
@@ -206,6 +250,7 @@ class ScreenMonitorService : Service() {
 
     private fun evaluateDetectedText(rawText: String) {
         val lower = rawText.lowercase()
+        val now = System.currentTimeMillis()
 
         if (lower.contains("nightmare")) {
             AppState.difficulty = "Nightmare"
@@ -228,6 +273,7 @@ class ScreenMonitorService : Service() {
 
         val matchedNpc = MonsterDatabase.allNpcs.firstOrNull { lower.contains(it.lowercase()) }
         if (matchedNpc != null) {
+            blockAttackUntil = now + 2500L
             AppState.lastDetectedText = "NPC: $matchedNpc"
             AppState.lastStatus = "หยุดตี (เจอ NPC)"
             HelperAccessibilityService.instance?.updateHud()
@@ -240,14 +286,10 @@ class ScreenMonitorService : Service() {
             val selected = AppState.getSelectedMonsters(this, area.id)
             AppState.lastDetectedText = "${matchedMonster.name} (Lv.${area.levelFor(AppState.difficulty)})"
             if (selected.contains(matchedMonster.name)) {
+                blockAttackUntil = 0L
                 AppState.lastStatus = "กำลังตี ${matchedMonster.name} ✓"
-                if (AppState.autoAttackEnabled) {
-                    HelperAccessibilityService.instance?.tapNormalized(
-                        AppState.attackBtnX,
-                        AppState.attackBtnY
-                    )
-                }
             } else {
+                blockAttackUntil = now + 2200L
                 AppState.lastStatus = "ข้าม (ไม่ได้ติ๊ก)"
             }
             HelperAccessibilityService.instance?.updateHud()
