@@ -26,10 +26,17 @@ import kotlin.math.sin
 class HelperAccessibilityService : AccessibilityService() {
 
     companion object {
+        const val APP_VERSION = "v1.3"
+        private const val PICKUP_BTN_X = 0.95f
+        private const val PICKUP_BTN_Y = 0.34f
+
         var instance: HelperAccessibilityService? = null
         @Volatile var autoWalkEnabled: Boolean = true
         @Volatile var lootItemsEnabled: Boolean = false
         @Volatile var lootGoldEnabled: Boolean = true
+        @Volatile var blockAttackUntil: Long = 0L
+        @Volatile var sawGoldRecentlyUntil: Long = 0L
+        @Volatile var stuckCount: Int = 0
     }
 
     private var windowManager: WindowManager? = null
@@ -43,6 +50,29 @@ class HelperAccessibilityService : AccessibilityService() {
     private val uiHandler = Handler(Looper.getMainLooper())
     private var isExpanded = false
 
+    private var lastPickupTime = 0L
+    private var stepCounter = 0
+    private var walkAngleIndex = 0
+    private val walkAngles = doubleArrayOf(
+        0.0,
+        Math.PI * 0.25,
+        Math.PI * 0.5,
+        Math.PI * 0.75,
+        Math.PI,
+        Math.PI * 1.25,
+        Math.PI * 1.5,
+        Math.PI * 1.75
+    )
+
+    private val autoLoop = object : Runnable {
+        override fun run() {
+            if (AppState.isRunning) {
+                runStep()
+            }
+            uiHandler.postDelayed(this, 1000L)
+        }
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
@@ -55,12 +85,58 @@ class HelperAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         AppState.isRunning = false
+        uiHandler.removeCallbacks(autoLoop)
     }
 
     override fun onDestroy() {
         hideOverlay()
         instance = null
         super.onDestroy()
+    }
+
+    private fun runStep() {
+        val now = System.currentTimeMillis()
+        val sawGold = now < sawGoldRecentlyUntil
+
+        if (now - lastPickupTime > 2400L) {
+            if (sawGold && lootGoldEnabled) {
+                lastPickupTime = now
+                tapNormalized(PICKUP_BTN_X, PICKUP_BTN_Y)
+                AppState.lastStatus = "เก็บเงิน!"
+                updateHud()
+                return
+            } else if (!sawGold && lootItemsEnabled) {
+                lastPickupTime = now
+                tapNormalized(PICKUP_BTN_X, PICKUP_BTN_Y)
+                AppState.lastStatus = "เก็บของ!"
+                updateHud()
+                return
+            }
+        }
+
+        val blocked = now < blockAttackUntil
+        stepCounter++
+
+        if (autoWalkEnabled && (blocked || stepCounter % 2 == 0)) {
+            val angle = walkAngles[walkAngleIndex % walkAngles.size]
+            if (stuckCount >= 2) {
+                walkAngleIndex += 3
+                stuckCount = 0
+                AppState.lastStatus = "หลบกำแพง!"
+            } else {
+                AppState.lastStatus = if (blocked) "เลี่ยง NPC/มอน" else "กำลังเดิน"
+                if (stepCounter % 6 == 0) walkAngleIndex++
+            }
+            dragJoystick(angle, 750L)
+            updateHud()
+            return
+        }
+
+        if (!blocked) {
+            tapNormalized(AppState.attackBtnX, AppState.attackBtnY)
+            AppState.lastStatus = "กดตี!"
+            updateHud()
+        }
     }
 
     fun tapNormalized(nx: Float, ny: Float) {
@@ -74,7 +150,7 @@ class HelperAccessibilityService : AccessibilityService() {
         dispatchGesture(gesture, null, null)
     }
 
-    fun dragJoystick(angleRad: Double, durationMs: Long = 800L) {
+    fun dragJoystick(angleRad: Double, durationMs: Long = 750L) {
         val dm = resources.displayMetrics
         val sx = AppState.joyCenterX * dm.widthPixels
         val sy = AppState.joyCenterY * dm.heightPixels
@@ -101,8 +177,8 @@ class HelperAccessibilityService : AccessibilityService() {
                 if (AppState.isRunning) Color.argb(230, 200, 120, 20)
                 else Color.argb(230, 40, 160, 80)
             )
-            badgeText?.text = "HP:${AppState.lastHpPercent}% | ${AppState.lastStatus}"
-            statusText?.text = "เป้าหมายล่าสุด: ${AppState.lastDetectedText}\nสถานะ: ${AppState.lastStatus}"
+            badgeText?.text = "$APP_VERSION | HP:${AppState.lastHpPercent}% | ${AppState.lastStatus}"
+            statusText?.text = "D2 Helper $APP_VERSION\nเป้าหมายล่าสุด: ${AppState.lastDetectedText}\nสถานะ: ${AppState.lastStatus}"
         }
     }
 
@@ -175,13 +251,19 @@ class HelperAccessibilityService : AccessibilityService() {
             setPadding(20, 4, 20, 4)
             setOnClickListener {
                 AppState.isRunning = !AppState.isRunning
-                AppState.lastStatus = if (AppState.isRunning) "กำลังเดินตี" else "หยุดพัก"
+                uiHandler.removeCallbacks(autoLoop)
+                if (AppState.isRunning) {
+                    AppState.lastStatus = "เริ่มเดินตี"
+                    uiHandler.post(autoLoop)
+                } else {
+                    AppState.lastStatus = "หยุดพัก"
+                }
                 updateHud()
             }
         }
 
         val badge = TextView(this).apply {
-            text = "HP:100% | พร้อมใช้งาน"
+            text = "$APP_VERSION | HP:100% | พร้อม"
             setTextColor(Color.WHITE)
             textSize = 12f
             setPadding(14, 4, 14, 4)
@@ -218,7 +300,7 @@ class HelperAccessibilityService : AccessibilityService() {
         }
 
         val status = TextView(this).apply {
-            text = "เป้าหมายล่าสุด: -"
+            text = "D2 Helper $APP_VERSION"
             setTextColor(Color.CYAN)
             textSize = 12f
         }
@@ -353,6 +435,7 @@ class HelperAccessibilityService : AccessibilityService() {
 
     fun hideOverlay() {
         AppState.isRunning = false
+        uiHandler.removeCallbacks(autoLoop)
         overlayRoot?.let {
             try {
                 windowManager?.removeView(it)
