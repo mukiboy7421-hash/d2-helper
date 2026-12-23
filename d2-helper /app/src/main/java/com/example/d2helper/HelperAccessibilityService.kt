@@ -28,6 +28,8 @@ class HelperAccessibilityService : AccessibilityService() {
     companion object {
         var instance: HelperAccessibilityService? = null
         @Volatile var autoWalkEnabled: Boolean = true
+        @Volatile var lootItemsEnabled: Boolean = false
+        @Volatile var lootGoldEnabled: Boolean = true
     }
 
     private var windowManager: WindowManager? = null
@@ -157,7 +159,7 @@ class HelperAccessibilityService : AccessibilityService() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.argb(210, 22, 22, 28))
+            setBackgroundColor(Color.argb(215, 22, 22, 28))
             setPadding(12, 10, 12, 10)
         }
 
@@ -186,7 +188,7 @@ class HelperAccessibilityService : AccessibilityService() {
         }
 
         val expandBtn = Button(this).apply {
-            text = "มอน/แมพ"
+            text = "เมนู/มอน"
             setTextColor(Color.WHITE)
             textSize = 11f
             setBackgroundColor(Color.argb(230, 60, 100, 180))
@@ -222,14 +224,35 @@ class HelperAccessibilityService : AccessibilityService() {
         }
 
         val walkSwitch = CheckBox(this).apply {
-            text = "เดินวนอัตโนมัติ (ลากจอยซ้าย)"
+            text = "เดินวนอัตโนมัติ (หลบกำแพง)"
             setTextColor(Color.YELLOW)
             textSize = 12f
             isChecked = autoWalkEnabled
-            setOnCheckedChangeListener { _, checked ->
-                autoWalkEnabled = checked
-            }
+            setOnCheckedChangeListener { _, checked -> autoWalkEnabled = checked }
         }
+
+        val lootRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+
+        val cbItems = CheckBox(this).apply {
+            text = "เก็บของ (Items)"
+            setTextColor(Color.rgb(180, 230, 255))
+            textSize = 12f
+            isChecked = lootItemsEnabled
+            setOnCheckedChangeListener { _, checked -> lootItemsEnabled = checked }
+        }
+
+        val cbGold = CheckBox(this).apply {
+            text = "เก็บเงิน (Gold)"
+            setTextColor(Color.rgb(255, 220, 100))
+            textSize = 12f
+            isChecked = lootGoldEnabled
+            setOnCheckedChangeListener { _, checked -> lootGoldEnabled = checked }
+        }
+
+        lootRow.addView(cbItems)
+        lootRow.addView(cbGold)
 
         val areaLv = TextView(this).apply {
             text = ""
@@ -264,13 +287,14 @@ class HelperAccessibilityService : AccessibilityService() {
         val scroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                340
+                300
             )
             addView(listContainer)
         }
 
         panel.addView(status)
         panel.addView(walkSwitch)
+        panel.addView(lootRow)
         panel.addView(areaLv)
         panel.addView(spinner)
         panel.addView(scroll)
