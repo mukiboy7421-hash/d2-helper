@@ -20,11 +20,14 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
+import kotlin.math.cos
+import kotlin.math.sin
 
 class HelperAccessibilityService : AccessibilityService() {
 
     companion object {
         var instance: HelperAccessibilityService? = null
+        @Volatile var autoWalkEnabled: Boolean = true
     }
 
     private var windowManager: WindowManager? = null
@@ -65,6 +68,25 @@ class HelperAccessibilityService : AccessibilityService() {
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, 60))
+            .build()
+        dispatchGesture(gesture, null, null)
+    }
+
+    fun dragJoystick(angleRad: Double, durationMs: Long = 800L) {
+        val dm = resources.displayMetrics
+        val sx = AppState.joyCenterX * dm.widthPixels
+        val sy = AppState.joyCenterY * dm.heightPixels
+        val radiusX = 0.06f * dm.widthPixels
+        val radiusY = 0.11f * dm.heightPixels
+        val ex = (sx + (cos(angleRad) * radiusX).toFloat()).coerceIn(10f, dm.widthPixels - 10f)
+        val ey = (sy + (sin(angleRad) * radiusY).toFloat()).coerceIn(10f, dm.heightPixels - 10f)
+
+        val path = Path().apply {
+            moveTo(sx, sy)
+            lineTo(ex, ey)
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
             .build()
         dispatchGesture(gesture, null, null)
     }
@@ -151,7 +173,7 @@ class HelperAccessibilityService : AccessibilityService() {
             setPadding(20, 4, 20, 4)
             setOnClickListener {
                 AppState.isRunning = !AppState.isRunning
-                AppState.lastStatus = if (AppState.isRunning) "กำลังทำงาน" else "หยุดพัก"
+                AppState.lastStatus = if (AppState.isRunning) "กำลังเดินตี" else "หยุดพัก"
                 updateHud()
             }
         }
@@ -199,6 +221,16 @@ class HelperAccessibilityService : AccessibilityService() {
             textSize = 12f
         }
 
+        val walkSwitch = CheckBox(this).apply {
+            text = "เดินวนอัตโนมัติ (ลากจอยซ้าย)"
+            setTextColor(Color.YELLOW)
+            textSize = 12f
+            isChecked = autoWalkEnabled
+            setOnCheckedChangeListener { _, checked ->
+                autoWalkEnabled = checked
+            }
+        }
+
         val areaLv = TextView(this).apply {
             text = ""
             setTextColor(Color.GREEN)
@@ -232,12 +264,13 @@ class HelperAccessibilityService : AccessibilityService() {
         val scroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                380
+                340
             )
             addView(listContainer)
         }
 
         panel.addView(status)
+        panel.addView(walkSwitch)
         panel.addView(areaLv)
         panel.addView(spinner)
         panel.addView(scroll)
