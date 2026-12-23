@@ -131,7 +131,7 @@ class ScreenMonitorService : Service() {
             checkHpAndPotion(bitmap)
 
             val now = System.currentTimeMillis()
-            if (!ocrBusy && now - lastOcrTime > 1200L) {
+            if (!ocrBusy && now - lastOcrTime > 1000L) {
                 lastOcrTime = now
                 runOcr(bitmap)
             } else {
@@ -149,14 +149,16 @@ class ScreenMonitorService : Service() {
 
         var redCount = 0
         var total = 0
-        for (dx in -4..4 step 2) {
-            for (dy in -4..4 step 2) {
-                val p = bitmap.getPixel(cx + dx, cy + dy)
+        for (dx in -8..8 step 4) {
+            for (dy in -8..8 step 4) {
+                val px = (cx + dx).coerceIn(0, bitmap.width - 1)
+                val py = (cy + dy).coerceIn(0, bitmap.height - 1)
+                val p = bitmap.getPixel(px, py)
                 val r = Color.red(p)
                 val g = Color.green(p)
                 val b = Color.blue(p)
                 total++
-                if (r > 130 && r > g * 1.6 && r > b * 1.6) {
+                if (r > 120 && r > g * 1.5 && r > b * 1.5) {
                     redCount++
                 }
             }
@@ -177,7 +179,8 @@ class ScreenMonitorService : Service() {
     private fun runOcr(fullBitmap: Bitmap) {
         ocrBusy = true
         try {
-            val cropHeight = (fullBitmap.height * 0.25f).toInt().coerceAtLeast(100)
+            // Expanded to 33% height so top-right "COLD PLAINS / NORMAL" is fully visible
+            val cropHeight = (fullBitmap.height * 0.33f).toInt().coerceAtLeast(120)
             val topCrop = Bitmap.createBitmap(fullBitmap, 0, 0, fullBitmap.width, cropHeight)
             fullBitmap.recycle()
 
@@ -204,6 +207,14 @@ class ScreenMonitorService : Service() {
     private fun evaluateDetectedText(rawText: String) {
         val lower = rawText.lowercase()
 
+        if (lower.contains("nightmare")) {
+            AppState.difficulty = "Nightmare"
+        } else if (lower.contains("hell")) {
+            AppState.difficulty = "Hell"
+        } else if (lower.contains("normal")) {
+            AppState.difficulty = "Normal"
+        }
+
         if (AppState.autoMapOcrEnabled) {
             for (area in MonsterDatabase.areas) {
                 if (lower.contains(area.name.lowercase()) && area.id != AppState.currentAreaId) {
@@ -229,7 +240,7 @@ class ScreenMonitorService : Service() {
             val selected = AppState.getSelectedMonsters(this, area.id)
             AppState.lastDetectedText = "${matchedMonster.name} (Lv.${area.levelFor(AppState.difficulty)})"
             if (selected.contains(matchedMonster.name)) {
-                AppState.lastStatus = "เป้าหมายตรง ✓"
+                AppState.lastStatus = "กำลังตี ${matchedMonster.name} ✓"
                 if (AppState.autoAttackEnabled) {
                     HelperAccessibilityService.instance?.tapNormalized(
                         AppState.attackBtnX,
