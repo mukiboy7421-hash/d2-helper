@@ -83,39 +83,41 @@ object MonsterDatabase {
 }
 
 object AppState {
-    const val PREFS_NAME = "d2_helper_prefs"
+    const val PREFS_NAME = "d2_helper_prefs_v2"
 
     @Volatile var isRunning = false
     @Volatile var difficulty = "Normal"
-    @Volatile var currentAreaId = "blood_moor"
+    @Volatile var currentAreaId = "cold_plains"
     @Volatile var lastDetectedText = "-"
     @Volatile var lastStatus = "พร้อมใช้งาน"
     @Volatile var lastHpPercent = 100
 
-    // Normalized screen coordinates (0.0 - 1.0)
-    @Volatile var hpOrbX = 0.08f
-    @Volatile var hpOrbY = 0.88f
-    @Volatile var hpThreshold = 55
-    @Volatile var potionBtnX = 0.25f
-    @Volatile var potionBtnY = 0.90f
-    @Volatile var attackBtnX = 0.85f
-    @Volatile var attackBtnY = 0.78f
+    // Exact coordinates calibrated from your Diablo II mobile screen
+    @Volatile var hpOrbX = 0.27f
+    @Volatile var hpOrbY = 0.89f
+    @Volatile var hpThreshold = 60
+    @Volatile var potionBtnX = 0.35f
+    @Volatile var potionBtnY = 0.92f
+    @Volatile var attackBtnX = 0.92f
+    @Volatile var attackBtnY = 0.84f
+    @Volatile var joyCenterX = 0.11f
+    @Volatile var joyCenterY = 0.82f
     @Volatile var potionCooldownMs = 1500L
-    @Volatile var autoAttackEnabled = false
+    @Volatile var autoAttackEnabled = true
     @Volatile var autoMapOcrEnabled = true
 
     fun loadPrefs(context: Context) {
         val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         difficulty = p.getString("difficulty", "Normal") ?: "Normal"
-        currentAreaId = p.getString("currentAreaId", "blood_moor") ?: "blood_moor"
-        hpThreshold = p.getInt("hpThreshold", 55)
-        hpOrbX = p.getFloat("hpOrbX", 0.08f)
-        hpOrbY = p.getFloat("hpOrbY", 0.88f)
-        potionBtnX = p.getFloat("potionBtnX", 0.25f)
-        potionBtnY = p.getFloat("potionBtnY", 0.90f)
-        attackBtnX = p.getFloat("attackBtnX", 0.85f)
-        attackBtnY = p.getFloat("attackBtnY", 0.78f)
-        autoAttackEnabled = p.getBoolean("autoAttackEnabled", false)
+        currentAreaId = p.getString("currentAreaId", "cold_plains") ?: "cold_plains"
+        hpThreshold = p.getInt("hpThreshold", 60)
+        hpOrbX = p.getFloat("hpOrbX", 0.27f)
+        hpOrbY = p.getFloat("hpOrbY", 0.89f)
+        potionBtnX = p.getFloat("potionBtnX", 0.35f)
+        potionBtnY = p.getFloat("potionBtnY", 0.92f)
+        attackBtnX = p.getFloat("attackBtnX", 0.92f)
+        attackBtnY = p.getFloat("attackBtnY", 0.84f)
+        autoAttackEnabled = p.getBoolean("autoAttackEnabled", true)
         autoMapOcrEnabled = p.getBoolean("autoMapOcrEnabled", true)
     }
 
