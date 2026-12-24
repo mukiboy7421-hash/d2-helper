@@ -33,6 +33,7 @@ class ScreenMonitorService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var thaiOcr: ThaiOcrEngine
     private var mediaProjection: MediaProjection? = null
+    private var mpCallback: MediaProjection.Callback? = null
     private var imageReader: ImageReader? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var lastOcrMs = 0L
@@ -51,14 +52,17 @@ class ScreenMonitorService : Service() {
         super.onCreate()
         thaiOcr = ThaiOcrEngine(this)
         thaiOcr.initAsync { _, msg ->
-            if (!AppState.debugLine.startsWith("จับภาพไม่ได้") && !AppState.debugLine.startsWith("OCR:")) {
+            if (!AppState.debugLine.startsWith("จับภาพไม่ได้") &&
+                !AppState.debugLine.startsWith("FGS ผิดพลาด") &&
+                !AppState.debugLine.startsWith("OCR:")
+            ) {
                 AppState.debugLine = "${if (AppState.captureActive) "CAP:ON" else "CAP:OFF"} | $msg"
             }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startNotif()
+        if (!startNotif()) return START_NOT_STICKY
         MonsterDatabase.load(this)
         AppState.loadPrefs(this)
         val code = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
@@ -67,12 +71,14 @@ class ScreenMonitorService : Service() {
             setupProjection(code, data)
             handler.removeCallbacks(captureLoop)
             handler.post(captureLoop)
+        } else {
+            AppState.debugLine = "CAP:OFF | ไม่ได้รับสิทธิ์แชร์หน้าจอ (code=$code)"
         }
         return START_NOT_STICKY
     }
 
-    private fun startNotif() {
-        try {
+    private fun startNotif(): Boolean {
+        return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val ch = NotificationChannel(CHANNEL_ID, "D2 Helper v3.2", NotificationManager.IMPORTANCE_LOW)
                 (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(ch)
@@ -88,7 +94,12 @@ class ScreenMonitorService : Service() {
             } else {
                 startForeground(101, notif)
             }
-        } catch (_: Exception) {}
+            true
+        } catch (e: Exception) {
+            AppState.captureActive = false
+            AppState.debugLine = "FGS ผิดพลาด: ${e.javaClass.simpleName}: ${e.message}"
+            false
+        }
     }
 
     private fun setupProjection(code: Int, data: Intent) {
@@ -96,24 +107,37 @@ class ScreenMonitorService : Service() {
         try {
             val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             val dm = resources.displayMetrics
-            val w = dm.widthPixels.coerceAtLeast(1); val h = dm.heightPixels.coerceAtLeast(1)
+            val w = dm.widthPixels.coerceAtLeast(1)
+            val h = dm.heightPixels.coerceAtLeast(1)
             val mp = mgr.getMediaProjection(code, data)
-            mp.registerCallback(object : MediaProjection.Callback() {
+            val cb = object : MediaProjection.Callback() {
                 override fun onStop() {
+                    if (mediaProjection !== mp) return
                     AppState.captureActive = false
                     AppState.isRunning = false
                     AppState.lastStatus = "⚠ ระบบตัดภาพหน้าจอ กรุณากดเริ่มใหม่"
                     AppState.debugLine = "CAP:OFF | MediaProjection หยุดทำงาน"
                 }
-            }, handler)
+            }
+            mp.registerCallback(cb, handler)
             mediaProjection = mp
+            mpCallback = cb
             imageReader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
-            virtualDisplay = mp.createVirtualDisplay("D2Cap32", w, h, dm.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, imageReader?.surface, null, handler)
+            virtualDisplay = mp.createVirtualDisplay(
+                "D2Cap32",
+                w,
+                h,
+                dm.densityDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                imageReader?.surface,
+                null,
+                handler
+            )
             AppState.captureActive = true
             AppState.debugLine = "CAP:ON | กำลังเริ่มสแกน..."
         } catch (e: Exception) {
             AppState.captureActive = false
-            AppState.debugLine = "จับภาพไม่ได้: ${e.message}"
+            AppState.debugLine = "จับภาพไม่ได้: ${e.javaClass.simpleName}: ${e.message}"
         }
     }
 
@@ -126,10 +150,13 @@ class ScreenMonitorService : Service() {
             val pad = (pl.rowStride - ps * image.width).coerceAtLeast(0)
             bmp = Bitmap.createBitmap(image.width + pad / ps, image.height, Bitmap.Config.ARGB_8888)
             bmp.copyPixelsFromBuffer(pl.buffer)
-            val w = image.width.coerceAtLeast(1); val h = image.height.coerceAtLeast(1)
+            val w = image.width.coerceAtLeast(1)
+            val h = image.height.coerceAtLeast(1)
 
             AppState.lastHpPercent = estimateHp(bmp, w, h)
-            AppState.enemyBarVisible = detectEnemyBar(bmp, w, h)
+            val topBar = detectEnemyBar(bmp, w, h)
+            val fieldEnemy = detectEnemyTarget(bmp, w, h)
+            AppState.enemyBarVisible = topBar || fieldEnemy
             if (AppState.isRunning && AppState.enemyBarVisible) {
                 HelperAccessibilityService.instance?.notifyMonsterMatched()
             }
@@ -153,19 +180,12 @@ class ScreenMonitorService : Service() {
                 thaiOcr.recognizeRoiAsync(bmp, 0.20f, 0.20f, 0.80f, 0.76f) { text ->
                     AppState.lastDetectedText = text
                     val clean = text.replace("\n", " ").take(26)
-                    AppState.debugLine = "OCR: ${if (clean.isBlank()) "-" else clean} | $lastMapSummary"
+                    AppState.debugLine = "CAP:ON | OCR: ${if (clean.isBlank()) "-" else clean} | $lastMapSummary"
 
                     val textLoot = LootFilter.checkText(text, AppState.lootGold, AppState.lootPotions, AppState.lootItems)
                     if (textLoot.shouldPickup) {
                         AppState.lootTriggerReason = textLoot.reason
                         AppState.lastLootTriggerMs = System.currentTimeMillis()
-                    }
-                    if (AppState.isRunning) {
-                        val lower = text.lowercase()
-                        val sel = AppState.getSelectedMonsters(this, AppState.currentAreaId)
-                        if (sel.any { m -> val c = m.trim().lowercase(); c.isNotEmpty() && lower.contains(c) && MonsterDatabase.allNpcs.none { it.equals(m, true) } }) {
-                            HelperAccessibilityService.instance?.notifyMonsterMatched()
-                        }
                     }
                 }
             }
@@ -194,8 +214,10 @@ class ScreenMonitorService : Service() {
     }
 
     private fun detectEnemyBar(bmp: Bitmap, w: Int, h: Int): Boolean {
-        val x0 = (w * 0.36f).toInt().coerceIn(0, bmp.width - 1); val x1 = (w * 0.64f).toInt().coerceIn(0, bmp.width - 1)
-        val y0 = (h * 0.04f).toInt().coerceIn(0, bmp.height - 1); val y1 = (h * 0.14f).toInt().coerceIn(0, bmp.height - 1)
+        val x0 = (w * 0.36f).toInt().coerceIn(0, bmp.width - 1)
+        val x1 = (w * 0.64f).toInt().coerceIn(0, bmp.width - 1)
+        val y0 = (h * 0.04f).toInt().coerceIn(0, bmp.height - 1)
+        val y1 = (h * 0.14f).toInt().coerceIn(0, bmp.height - 1)
         var hits = 0; var y = y0
         while (y <= y1) {
             var x = x0
@@ -209,12 +231,61 @@ class ScreenMonitorService : Service() {
         return hits >= 12
     }
 
+    private fun detectEnemyTarget(bmp: Bitmap, w: Int, h: Int): Boolean {
+        val x0 = (w * 0.14f).toInt().coerceIn(0, bmp.width - 1)
+        val x1 = (w * 0.86f).toInt().coerceIn(0, bmp.width - 1)
+        val y0 = (h * 0.16f).toInt().coerceIn(0, bmp.height - 1)
+        val y1 = (h * 0.76f).toInt().coerceIn(0, bmp.height - 1)
+        var total = 0; var sumX = 0L; var sumY = 0L
+        var y = y0
+        while (y <= y1) {
+            var rowRed = 0; var rowX = 0L
+            var x = x0
+            while (x <= x1) {
+                val px = bmp.getPixel(x, y)
+                if (Color.red(px) > 180 && Color.green(px) < 70 && Color.blue(px) < 70) {
+                    rowRed++; rowX += x
+                }
+                x += 4
+            }
+            if (rowRed >= 4) {
+                total += rowRed; sumX += rowX; sumY += y.toLong() * rowRed
+            }
+            y += 4
+        }
+        if (total >= 6) {
+            val tx = (sumX.toFloat() / total) / w
+            val ty = (sumY.toFloat() / total) / h
+            val dx = tx - 0.50f
+            val dy = ty - 0.50f
+            val dist = kotlin.math.sqrt(dx * dx + dy * dy)
+            AppState.enemyFound = true
+            AppState.enemyDist = dist
+            AppState.enemyDirX = if (dist > 0.01f) dx / dist else 0f
+            AppState.enemyDirY = if (dist > 0.01f) dy / dist else 0f
+            return true
+        }
+        AppState.enemyFound = false
+        AppState.enemyDist = 99f
+        AppState.enemyDirX = 0f
+        AppState.enemyDirY = 0f
+        return false
+    }
+
     private fun releaseProjection() {
+        val oldMp = mediaProjection
+        val oldCb = mpCallback
+        mediaProjection = null
+        mpCallback = null
         AppState.captureActive = false
+        if (oldMp != null && oldCb != null) {
+            try { oldMp.unregisterCallback(oldCb) } catch (_: Exception) {}
+        }
         try { virtualDisplay?.release() } catch (_: Exception) {}
         try { imageReader?.close() } catch (_: Exception) {}
-        try { mediaProjection?.stop() } catch (_: Exception) {}
-        virtualDisplay = null; imageReader = null; mediaProjection = null
+        try { oldMp?.stop() } catch (_: Exception) {}
+        virtualDisplay = null
+        imageReader = null
     }
 
     override fun onDestroy() {
