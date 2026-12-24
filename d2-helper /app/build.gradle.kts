@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.d2helper"
         minSdk = 24
         targetSdk = 34
-        versionCode = 10
-        versionName = "2.0"
+        versionCode = 12
+        versionName = "3.0"
     }
 
     buildTypes {
