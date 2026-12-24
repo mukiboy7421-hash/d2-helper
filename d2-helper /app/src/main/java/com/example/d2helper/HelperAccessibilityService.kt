@@ -319,4 +319,37 @@ class HelperAccessibilityService : AccessibilityService() {
                     }
                 }
                 try { m.addView(root, params) } catch (_: Exception) { params.type = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY; m.addView(root, params) }
-                overlayRoot = root; refreshMo
+                                overlayRoot = root; refreshMonsters(ctx)
+            } catch (e: Exception) {
+                Toast.makeText(this, "เปิดแถบลอยไม่สำเร็จ: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun refreshMonsters(ctx: ContextThemeWrapper) {
+        val box = listBox ?: return
+        box.removeAllViews()
+        val area = MonsterDatabase.areas.find { it.id == AppState.currentAreaId } ?: return
+        val sel = AppState.getSelectedMonsters(this, area.id)
+        area.monsters.forEach { mon ->
+            box.addView(CheckBox(ctx).apply {
+                text = mon.name
+                textSize = 12f
+                setTextColor(Color.WHITE)
+                isChecked = sel.contains(mon.name)
+                setOnCheckedChangeListener { _, c ->
+                    if (c) sel.add(mon.name) else sel.remove(mon.name)
+                    AppState.saveSelectedMonsters(this@HelperAccessibilityService, area.id, sel)
+                }
+            })
+        }
+    }
+
+    fun hideOverlay() {
+        handler.post {
+            try { overlayRoot?.let { wm?.removeView(it) } } catch (_: Exception) {}
+            overlayRoot = null; panelView = null; toggleBtn = null; statusText = null; listBox = null
+        }
+    }
+}
+
