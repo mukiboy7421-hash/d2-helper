@@ -61,9 +61,9 @@ class ScreenMonitorService : Service() {
         startNotif()
         MonsterDatabase.load(this)
         AppState.loadPrefs(this)
-        val code = intent?.getIntExtra(EXTRA_RESULT_CODE, -1) ?: -1
+        val code = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
         @Suppress("DEPRECATION") val data = intent?.getParcelableExtra<Intent>(EXTRA_DATA)
-        if (code != -1 && data != null) {
+        if (code == android.app.Activity.RESULT_OK && data != null) {
             setupProjection(code, data)
             handler.removeCallbacks(captureLoop)
             handler.post(captureLoop)
