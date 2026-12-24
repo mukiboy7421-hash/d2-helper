@@ -46,6 +46,11 @@ object MonsterDatabase {
 }
 
 object AppState {
+        @Volatile var enemyFound: Boolean = false
+    @Volatile var enemyDist: Float = 99f
+    @Volatile var enemyDirX: Float = 0f
+    @Volatile var enemyDirY: Float = 0f
+    
     const val PREFS_NAME = "d2_helper_prefs_v31"
 
     @Volatile var isRunning = false
@@ -75,6 +80,8 @@ object AppState {
     @Volatile var lootRareYellow = true
     @Volatile var lootUniqueGold = true
     @Volatile var lootSetGreen = true
+        val walkAndAttack: Boolean = true,
+    
 
     fun loadPrefs(context: Context) {
         val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
