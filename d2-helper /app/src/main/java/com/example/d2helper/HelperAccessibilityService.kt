@@ -475,7 +475,7 @@ class HelperAccessibilityService : AccessibilityService() {
                     }
                 })
 
-                panel.addView(sectionLabel(ctx, "แผนที่ (${AppState.difficulty})"))
+                                panel.addView(sectionLabel(ctx, "แผนที่ (${AppState.difficulty})"))
                 val areas = MonsterDatabase.areas
                 if (areas.isNotEmpty()) {
                     val names = areas.map { "${it.name} (lv.${it.levelFor(AppState.difficulty)})" }
@@ -484,4 +484,85 @@ class HelperAccessibilityService : AccessibilityService() {
                         adapter = styledSpinnerAdapter(ctx, names)
                         setSelection(areas.indexOfFirst { it.id == AppState.currentAreaId }.coerceAtLeast(0))
                         onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                            override fun onItemSe
+                            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                                AppState.currentAreaId = areas[pos].id
+                                AppState.savePrefs(this@HelperAccessibilityService)
+                                refreshMonsters(ctx)
+                            }
+                            override fun onNothingSelected(p: AdapterView<*>?) {}
+                        }
+                    })
+                }
+
+                panel.addView(sectionLabel(ctx, "มอนสเตอร์ที่ต้องการตี"))
+                val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+                listBox = box
+                panel.addView(ScrollView(ctx).apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(115))
+                    addView(box)
+                })
+
+                root.addView(bar); root.addView(panel)
+
+                val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+
+                val params = WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    type,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT
+                ).apply { gravity = Gravity.TOP or Gravity.START; x = dp(12); y = dp(8) }
+
+                var ix = 0; var iy = 0; var tx = 0f; var ty = 0f
+                bar.setOnTouchListener { _, ev ->
+                    when (ev.action) {
+                        MotionEvent.ACTION_DOWN -> { ix = params.x; iy = params.y; tx = ev.rawX; ty = ev.rawY; false }
+                        MotionEvent.ACTION_MOVE -> {
+                            params.x = ix + (ev.rawX - tx).toInt()
+                            params.y = iy + (ev.rawY - ty).toInt()
+                            try { m.updateViewLayout(root, params) } catch (_: Exception) {}
+                            false
+                        }
+                        else -> false
+                    }
+                }
+
+                try { m.addView(root, params) } catch (_: Exception) {
+                    params.type = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                    m.addView(root, params)
+                }
+                overlayRoot = root
+                refreshMonsters(ctx)
+            } catch (e: Exception) {
+                Toast.makeText(this, "เปิดแถบลอยไม่สำเร็จ: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun refreshMonsters(ctx: ContextThemeWrapper) {
+        val box = listBox ?: return
+        box.removeAllViews()
+        val area = MonsterDatabase.areas.find { it.id == AppState.currentAreaId } ?: return
+        val sel = AppState.getSelectedMonsters(this, area.id)
+        area.monsters.forEach { mon ->
+            box.addView(CheckBox(ctx).apply {
+                text = mon.name; textSize = 12f; setTextColor(Color.WHITE)
+                isChecked = sel.contains(mon.name)
+                setOnCheckedChangeListener { _, c ->
+                    if (c) sel.add(mon.name) else sel.remove(mon.name)
+                    AppState.saveSelectedMonsters(this@HelperAccessibilityService, area.id, sel)
+                }
+            })
+        }
+    }
+
+    fun hideOverlay() {
+        handler.post {
+            try { overlayRoot?.let { wm?.removeView(it) } } catch (_: Exception) {}
+            overlayRoot = null; panelView = null; toggleBtn = null; statusText = null; listBox = null
+        }
+    }
+}
