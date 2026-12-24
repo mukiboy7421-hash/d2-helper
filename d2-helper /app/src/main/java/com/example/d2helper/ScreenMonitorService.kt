@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -24,7 +25,7 @@ class ScreenMonitorService : Service() {
     companion object {
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_DATA = "result_data"
-        private const val CHANNEL_ID = "d2_helper_v31"
+        private const val CHANNEL_ID = "d2_helper_v32"
         private const val HP_ORB_X = 0.27f
         private const val HP_ORB_Y = 0.89f
     }
@@ -49,7 +50,11 @@ class ScreenMonitorService : Service() {
     override fun onCreate() {
         super.onCreate()
         thaiOcr = ThaiOcrEngine(this)
-        thaiOcr.initAsync { _, msg -> AppState.debugLine = msg }
+        thaiOcr.initAsync { _, msg ->
+            if (!AppState.debugLine.startsWith("จับภาพไม่ได้") && !AppState.debugLine.startsWith("OCR:")) {
+                AppState.debugLine = "${if (AppState.captureActive) "CAP:ON" else "CAP:OFF"} | $msg"
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -69,12 +74,20 @@ class ScreenMonitorService : Service() {
     private fun startNotif() {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val ch = NotificationChannel(CHANNEL_ID, "D2 Helper v3.1", NotificationManager.IMPORTANCE_LOW)
+                val ch = NotificationChannel(CHANNEL_ID, "D2 Helper v3.2", NotificationManager.IMPORTANCE_LOW)
                 (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(ch)
             }
             val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, CHANNEL_ID)
             else @Suppress("DEPRECATION") Notification.Builder(this)
-            startForeground(101, b.setContentTitle("D2 Helper v3.1").setContentText("OCR ไทย + มินิแมพหลบกำแพง").setSmallIcon(android.R.drawable.ic_menu_view).build())
+            val notif = b.setContentTitle("D2 Helper v3.2")
+                .setContentText("OCR ไทย + มินิแมพหลบกำแพง")
+                .setSmallIcon(android.R.drawable.ic_menu_view)
+                .build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(101, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+            } else {
+                startForeground(101, notif)
+            }
         } catch (_: Exception) {}
     }
 
@@ -90,13 +103,14 @@ class ScreenMonitorService : Service() {
                     AppState.captureActive = false
                     AppState.isRunning = false
                     AppState.lastStatus = "⚠ ระบบตัดภาพหน้าจอ กรุณากดเริ่มใหม่"
-                    AppState.debugLine = "MediaProjection หยุดทำงาน"
+                    AppState.debugLine = "CAP:OFF | MediaProjection หยุดทำงาน"
                 }
             }, handler)
             mediaProjection = mp
             imageReader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
-            virtualDisplay = mp.createVirtualDisplay("D2Cap31", w, h, dm.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, imageReader?.surface, null, handler)
+            virtualDisplay = mp.createVirtualDisplay("D2Cap32", w, h, dm.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, imageReader?.surface, null, handler)
             AppState.captureActive = true
+            AppState.debugLine = "CAP:ON | กำลังเริ่มสแกน..."
         } catch (e: Exception) {
             AppState.captureActive = false
             AppState.debugLine = "จับภาพไม่ได้: ${e.message}"
@@ -114,20 +128,17 @@ class ScreenMonitorService : Service() {
             bmp.copyPixelsFromBuffer(pl.buffer)
             val w = image.width.coerceAtLeast(1); val h = image.height.coerceAtLeast(1)
 
-            // 1) เลือด + แถบเลือดมอน
             AppState.lastHpPercent = estimateHp(bmp, w, h)
             AppState.enemyBarVisible = detectEnemyBar(bmp, w, h)
             if (AppState.isRunning && AppState.enemyBarVisible) {
                 HelperAccessibilityService.instance?.notifyMonsterMatched()
             }
 
-            // 2) สแกนมินิแมพขวาบนหลบกำแพงเส้นขาว
             val mapRes = MinimapNavigator.scan(bmp, w, h)
             AppState.wallScores = mapRes.wallScores
             AppState.bestOpenDir = mapRes.bestDir
             lastMapSummary = mapRes.blockedSummary
 
-            // 3) ตรวจสีป้ายของตก (ฟ้า/เหลือง/ทองUnique/เขียวSet)
             val colorLoot = LootFilter.checkRarityColors(
                 bmp, w, h, AppState.lootMagicBlue, AppState.lootRareYellow, AppState.lootUniqueGold, AppState.lootSetGreen
             )
@@ -136,7 +147,6 @@ class ScreenMonitorService : Service() {
                 AppState.lastLootTriggerMs = System.currentTimeMillis()
             }
 
-            // 4) Tesseract OCR ภาษาไทย+อังกฤษ เฉพาะโซน ROI รอบตัวละคร
             val now = System.currentTimeMillis()
             if (now - lastOcrMs >= 1100L) {
                 lastOcrMs = now
