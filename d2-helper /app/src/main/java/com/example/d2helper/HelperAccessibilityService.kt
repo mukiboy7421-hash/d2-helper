@@ -507,7 +507,122 @@ class HelperAccessibilityService : AccessibilityService() {
                                 AppState.savePrefs(this@HelperAccessibilityService)
                                 refreshMonsterList(ctx)
                             }
-                            override fun onNothingSelected(parent: AdapterView<*>?) {}
-                        }
+                                                    }
                     }
-                   
+                    panel.addView(areaSpinner)
+                }
+
+                val listContainer = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                }
+                monsterListContainer = listContainer
+
+                val scroll = ScrollView(ctx).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        240
+                    )
+                    addView(listContainer)
+                }
+                panel.addView(scroll)
+
+                root.addView(bar)
+                root.addView(panel)
+
+                val overlayType = try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                    } else {
+                        @Suppress("DEPRECATION")
+                        WindowManager.LayoutParams.TYPE_PHONE
+                    }
+                } catch (_: Exception) {
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                }
+
+                val params = WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    overlayType,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT
+                ).apply {
+                    gravity = Gravity.TOP or Gravity.START
+                    x = 24
+                    y = 140
+                }
+
+                var initX = 0
+                var initY = 0
+                var touchX = 0f
+                var touchY = 0f
+                bar.setOnTouchListener { _, event ->
+                    when (event.action) {
+                        MotionEvent.ACTION_DOWN -> {
+                            initX = params.x
+                            initY = params.y
+                            touchX = event.rawX
+                            touchY = event.rawY
+                            false
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            params.x = initX + (event.rawX - touchX).toInt()
+                            params.y = initY + (event.rawY - touchY).toInt()
+                            try {
+                                wm.updateViewLayout(root, params)
+                            } catch (_: Exception) {}
+                            false
+                        }
+                        else -> false
+                    }
+                }
+
+                try {
+                    wm.addView(root, params)
+                } catch (_: Exception) {
+                    params.type = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                    wm.addView(root, params)
+                }
+
+                overlayRoot = root
+                refreshMonsterList(ctx)
+            } catch (e: Exception) {
+                Toast.makeText(this, "เปิดแถบลอยไม่สำเร็จ: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun refreshMonsterList(ctx: ContextThemeWrapper) {
+        val container = monsterListContainer ?: return
+        container.removeAllViews()
+        val area = MonsterDatabase.areas.find { it.id == AppState.currentAreaId } ?: return
+        val selected = AppState.getSelectedMonsters(this, area.id)
+
+        area.monsters.forEach { m ->
+            val cb = CheckBox(ctx).apply {
+                text = m.name
+                textSize = 12f
+                setTextColor(Color.WHITE)
+                isChecked = selected.contains(m.name)
+                setOnCheckedChangeListener { _, checked ->
+                    if (checked) selected.add(m.name) else selected.remove(m.name)
+                    AppState.saveSelectedMonsters(this@HelperAccessibilityService, area.id, selected)
+                }
+            }
+            container.addView(cb)
+        }
+    }
+
+    fun hideOverlay() {
+        handler.post {
+            try {
+                overlayRoot?.let { windowManager?.removeView(it) }
+            } catch (_: Exception) {}
+            overlayRoot = null
+            panelView = null
+            toggleBtn = null
+            statusText = null
+            monsterListContainer = null
+        }
+    }
+}
