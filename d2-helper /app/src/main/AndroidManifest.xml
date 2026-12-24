@@ -6,6 +6,8 @@
 
     <application
         android:allowBackup="true"
+             android:icon="@drawable/ic_launcher"
+     android:roundIcon="@drawable/ic_launcher"
         android:label="D2 Helper"
         android:supportsRtl="true"
         android:theme="@style/Theme.AppCompat.Light.DarkActionBar">
