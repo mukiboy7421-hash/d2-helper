@@ -18,215 +18,189 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.text.TextRecognition
-import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 
 class ScreenMonitorService : Service() {
 
     companion object {
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_DATA = "result_data"
-        private const val CHANNEL_ID = "d2_helper_monitor_v3"
+        private const val CHANNEL_ID = "d2_helper_v31"
         private const val HP_ORB_X = 0.27f
         private const val HP_ORB_Y = 0.89f
     }
 
     private val handler = Handler(Looper.getMainLooper())
-    private val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-
+    private lateinit var thaiOcr: ThaiOcrEngine
     private var mediaProjection: MediaProjection? = null
     private var imageReader: ImageReader? = null
     private var virtualDisplay: VirtualDisplay? = null
-    private var ocrBusy = false
     private var lastOcrMs = 0L
+    private var lastMapSummary = "-"
 
     private val captureLoop = object : Runnable {
         override fun run() {
-            grabAndAnalyze()
-            handler.postDelayed(this, 600L)
+            if (AppState.captureActive) grabAndAnalyze()
+            handler.postDelayed(this, 550L)
         }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        thaiOcr = ThaiOcrEngine(this)
+        thaiOcr.initAsync { _, msg -> AppState.debugLine = msg }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForegroundNotification()
+        startNotif()
         MonsterDatabase.load(this)
         AppState.loadPrefs(this)
-
-        val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, -1) ?: -1
-        @Suppress("DEPRECATION")
-        val data = intent?.getParcelableExtra<Intent>(EXTRA_DATA)
-
-        if (resultCode != -1 && data != null) {
-            setupProjection(resultCode, data)
+        val code = intent?.getIntExtra(EXTRA_RESULT_CODE, -1) ?: -1
+        @Suppress("DEPRECATION") val data = intent?.getParcelableExtra<Intent>(EXTRA_DATA)
+        if (code != -1 && data != null) {
+            setupProjection(code, data)
             handler.removeCallbacks(captureLoop)
             handler.post(captureLoop)
         }
         return START_NOT_STICKY
     }
 
-    private fun startForegroundNotification() {
+    private fun startNotif() {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val ch = NotificationChannel(CHANNEL_ID, "D2 Helper v3.0", NotificationManager.IMPORTANCE_LOW)
+                val ch = NotificationChannel(CHANNEL_ID, "D2 Helper v3.1", NotificationManager.IMPORTANCE_LOW)
                 (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(ch)
             }
-            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, CHANNEL_ID)
+            val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, CHANNEL_ID)
             else @Suppress("DEPRECATION") Notification.Builder(this)
-            val notif = builder
-                .setContentTitle("D2 Helper v3.0")
-                .setContentText("กำลังเฝ้าดู HP แถบเลือดมอน และของตก")
-                .setSmallIcon(android.R.drawable.ic_menu_view)
-                .build()
-            startForeground(101, notif)
+            startForeground(101, b.setContentTitle("D2 Helper v3.1").setContentText("OCR ไทย + มินิแมพหลบกำแพง").setSmallIcon(android.R.drawable.ic_menu_view).build())
         } catch (_: Exception) {}
     }
 
-    private fun setupProjection(resultCode: Int, data: Intent) {
+    private fun setupProjection(code: Int, data: Intent) {
         releaseProjection()
         try {
             val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             val dm = resources.displayMetrics
-            val w = dm.widthPixels.coerceAtLeast(1)
-            val h = dm.heightPixels.coerceAtLeast(1)
-            mediaProjection = mgr.getMediaProjection(resultCode, data)
+            val w = dm.widthPixels.coerceAtLeast(1); val h = dm.heightPixels.coerceAtLeast(1)
+            val mp = mgr.getMediaProjection(code, data)
+            mp.registerCallback(object : MediaProjection.Callback() {
+                override fun onStop() {
+                    AppState.captureActive = false
+                    AppState.isRunning = false
+                    AppState.lastStatus = "⚠ ระบบตัดภาพหน้าจอ กรุณากดเริ่มใหม่"
+                    AppState.debugLine = "MediaProjection หยุดทำงาน"
+                }
+            }, handler)
+            mediaProjection = mp
             imageReader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
-            virtualDisplay = mediaProjection?.createVirtualDisplay(
-                "D2CaptureV3", w, h, dm.densityDpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                imageReader?.surface, null, handler
-            )
-        } catch (_: Exception) {
-            releaseProjection()
+            virtualDisplay = mp.createVirtualDisplay("D2Cap31", w, h, dm.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, imageReader?.surface, null, handler)
+            AppState.captureActive = true
+        } catch (e: Exception) {
+            AppState.captureActive = false
+            AppState.debugLine = "จับภาพไม่ได้: ${e.message}"
         }
     }
 
     private fun grabAndAnalyze() {
-        val reader = imageReader ?: return
-        val image = try { reader.acquireLatestImage() } catch (_: Exception) { null } ?: return
+        val image = try { imageReader?.acquireLatestImage() } catch (_: Exception) { null } ?: return
         var bmp: Bitmap? = null
         try {
-            val plane = image.planes[0]
-            val pixelStride = plane.pixelStride.coerceAtLeast(1)
-            val rowPadding = (plane.rowStride - pixelStride * image.width).coerceAtLeast(0)
-            bmp = Bitmap.createBitmap(image.width + rowPadding / pixelStride, image.height, Bitmap.Config.ARGB_8888)
-            bmp.copyPixelsFromBuffer(plane.buffer)
+            val pl = image.planes[0]
+            val ps = pl.pixelStride.coerceAtLeast(1)
+            val pad = (pl.rowStride - ps * image.width).coerceAtLeast(0)
+            bmp = Bitmap.createBitmap(image.width + pad / ps, image.height, Bitmap.Config.ARGB_8888)
+            bmp.copyPixelsFromBuffer(pl.buffer)
+            val w = image.width.coerceAtLeast(1); val h = image.height.coerceAtLeast(1)
 
-            val w = image.width.coerceAtLeast(1)
-            val h = image.height.coerceAtLeast(1)
-            AppState.lastHpPercent = estimateRedOrbHp(bmp, w, h)
-            AppState.enemyBarVisible = detectEnemyHealthBar(bmp, w, h)
-            AppState.goldLabelVisible = detectGoldLabelPixels(bmp, w, h)
-
+            // 1) เลือด + แถบเลือดมอน
+            AppState.lastHpPercent = estimateHp(bmp, w, h)
+            AppState.enemyBarVisible = detectEnemyBar(bmp, w, h)
             if (AppState.isRunning && AppState.enemyBarVisible) {
                 HelperAccessibilityService.instance?.notifyMonsterMatched()
             }
 
-            val now = System.currentTimeMillis()
-            if (now - lastOcrMs >= 950L && !ocrBusy) {
-                lastOcrMs = now
-                ocrBusy = true
-                val cropH = (h * 0.78f).toInt().coerceIn(1, bmp.height)
-                val cropW = w.coerceIn(1, bmp.width)
-                val cropped = Bitmap.createBitmap(bmp, 0, 0, cropW, cropH)
-                recognizer.process(InputImage.fromBitmap(cropped, 0))
-                    .addOnSuccessListener { visionText ->
-                        val text = visionText.text
-                        AppState.lastDetectedText = text
-                        val lower = text.lowercase()
+            // 2) สแกนมินิแมพขวาบนหลบกำแพงเส้นขาว
+            val mapRes = MinimapNavigator.scan(bmp, w, h)
+            AppState.wallScores = mapRes.wallScores
+            AppState.bestOpenDir = mapRes.bestDir
+            lastMapSummary = mapRes.blockedSummary
 
-                        if (AppState.autoMapOcrEnabled) {
-                            MonsterDatabase.areas.firstOrNull { lower.contains(it.name.lowercase()) }?.let {
-                                AppState.currentAreaId = it.id
-                            }
-                        }
-                        if (AppState.isRunning) {
-                            val sel = AppState.getSelectedMonsters(this, AppState.currentAreaId)
-                            val hit = sel.any { m ->
-                                val clean = m.trim().lowercase()
-                                clean.isNotEmpty() && lower.contains(clean) &&
-                                    MonsterDatabase.allNpcs.none { it.equals(m, true) }
-                            }
-                            if (hit) HelperAccessibilityService.instance?.notifyMonsterMatched()
+            // 3) ตรวจสีป้ายของตก (ฟ้า/เหลือง/ทองUnique/เขียวSet)
+            val colorLoot = LootFilter.checkRarityColors(
+                bmp, w, h, AppState.lootMagicBlue, AppState.lootRareYellow, AppState.lootUniqueGold, AppState.lootSetGreen
+            )
+            if (colorLoot.shouldPickup) {
+                AppState.lootTriggerReason = colorLoot.reason
+                AppState.lastLootTriggerMs = System.currentTimeMillis()
+            }
+
+            // 4) Tesseract OCR ภาษาไทย+อังกฤษ เฉพาะโซน ROI รอบตัวละคร
+            val now = System.currentTimeMillis()
+            if (now - lastOcrMs >= 1100L) {
+                lastOcrMs = now
+                thaiOcr.recognizeRoiAsync(bmp, 0.20f, 0.20f, 0.80f, 0.76f) { text ->
+                    AppState.lastDetectedText = text
+                    val clean = text.replace("\n", " ").take(26)
+                    AppState.debugLine = "OCR: ${if (clean.isBlank()) "-" else clean} | $lastMapSummary"
+
+                    val textLoot = LootFilter.checkText(text, AppState.lootGold, AppState.lootPotions, AppState.lootItems)
+                    if (textLoot.shouldPickup) {
+                        AppState.lootTriggerReason = textLoot.reason
+                        AppState.lastLootTriggerMs = System.currentTimeMillis()
+                    }
+                    if (AppState.isRunning) {
+                        val lower = text.lowercase()
+                        val sel = AppState.getSelectedMonsters(this, AppState.currentAreaId)
+                        if (sel.any { m -> val c = m.trim().lowercase(); c.isNotEmpty() && lower.contains(c) && MonsterDatabase.allNpcs.none { it.equals(m, true) } }) {
+                            HelperAccessibilityService.instance?.notifyMonsterMatched()
                         }
                     }
-                    .addOnCompleteListener {
-                        ocrBusy = false
-                        if (!cropped.isRecycled) cropped.recycle()
-                    }
+                }
             }
         } catch (_: Exception) {
-            ocrBusy = false
         } finally {
             try { image.close() } catch (_: Exception) {}
             try { if (bmp != null && !bmp.isRecycled) bmp.recycle() } catch (_: Exception) {}
         }
     }
 
-    private fun estimateRedOrbHp(bmp: Bitmap, w: Int, h: Int): Int {
+    private fun estimateHp(bmp: Bitmap, w: Int, h: Int): Int {
         val cx = (w * HP_ORB_X).toInt().coerceIn(2, (bmp.width - 3).coerceAtLeast(2))
         val cy = (h * HP_ORB_Y).toInt().coerceIn(0, bmp.height - 1)
-        val halfH = (h * 0.06f).toInt().coerceAtLeast(10)
-        var red = 0; var total = 0
-        var y = (cy - halfH).coerceAtLeast(0)
-        val endY = (cy + halfH).coerceAtMost(bmp.height - 1)
+        val hh = (h * 0.06f).toInt().coerceAtLeast(10)
+        var red = 0; var tot = 0; var y = (cy - hh).coerceAtLeast(0)
+        val endY = (cy + hh).coerceAtMost(bmp.height - 1)
         while (y <= endY) {
             for (dx in -2..2 step 2) {
                 val px = bmp.getPixel((cx + dx).coerceIn(0, bmp.width - 1), y)
-                val r = Color.red(px); val g = Color.green(px); val b = Color.blue(px)
-                if (r > 110 && r > g * 1.6 && r > b * 1.6) red++
-                total++
+                if (Color.red(px) > 110 && Color.red(px) > Color.green(px) * 1.6 && Color.red(px) > Color.blue(px) * 1.6) red++
+                tot++
             }
             y += 3
         }
-        return if (total > 0) (red * 100 / total).coerceIn(0, 100) else 100
+        return if (tot > 0) (red * 100 / tot).coerceIn(0, 100) else 100
     }
 
-    // ตรวจแถบเลือดมอนสเตอร์สีแดงบริเวณกลางจอบน
-    private fun detectEnemyHealthBar(bmp: Bitmap, w: Int, h: Int): Boolean {
-        val startX = (w * 0.36f).toInt().coerceIn(0, bmp.width - 1)
-        val endX = (w * 0.64f).toInt().coerceIn(0, bmp.width - 1)
-        val startY = (h * 0.04f).toInt().coerceIn(0, bmp.height - 1)
-        val endY = (h * 0.14f).toInt().coerceIn(0, bmp.height - 1)
-        var redHits = 0
-        var y = startY
-        while (y <= endY) {
-            var x = startX
-            while (x <= endX) {
+    private fun detectEnemyBar(bmp: Bitmap, w: Int, h: Int): Boolean {
+        val x0 = (w * 0.36f).toInt().coerceIn(0, bmp.width - 1); val x1 = (w * 0.64f).toInt().coerceIn(0, bmp.width - 1)
+        val y0 = (h * 0.04f).toInt().coerceIn(0, bmp.height - 1); val y1 = (h * 0.14f).toInt().coerceIn(0, bmp.height - 1)
+        var hits = 0; var y = y0
+        while (y <= y1) {
+            var x = x0
+            while (x <= x1) {
                 val px = bmp.getPixel(x, y)
-                val r = Color.red(px); val g = Color.green(px); val b = Color.blue(px)
-                if (r > 145 && g < 55 && b < 55) redHits++
+                if (Color.red(px) > 145 && Color.green(px) < 55 && Color.blue(px) < 55) hits++
                 x += 6
             }
             y += 5
         }
-        return redHits >= 12
-    }
-
-    // ตรวจกลุ่มพิกเซลสีทอง/เหลืองบริเวณรอบตัวละคร (ช่วยเสริมตอนเกมแสดง "ทอง" ภาษาไทย)
-    private fun detectGoldLabelPixels(bmp: Bitmap, w: Int, h: Int): Boolean {
-        val startX = (w * 0.30f).toInt().coerceIn(0, bmp.width - 1)
-        val endX = (w * 0.70f).toInt().coerceIn(0, bmp.width - 1)
-        val startY = (h * 0.30f).toInt().coerceIn(0, bmp.height - 1)
-        val endY = (h * 0.68f).toInt().coerceIn(0, bmp.height - 1)
-        var goldHits = 0
-        var y = startY
-        while (y <= endY) {
-            var x = startX
-            while (x <= endX) {
-                val px = bmp.getPixel(x, y)
-                val r = Color.red(px); val g = Color.green(px); val b = Color.blue(px)
-                if (r > 205 && g > 175 && b < 95) goldHits++
-                x += 10
-            }
-            y += 10
-        }
-        return goldHits >= 8
+        return hits >= 12
     }
 
     private fun releaseProjection() {
+        AppState.captureActive = false
         try { virtualDisplay?.release() } catch (_: Exception) {}
         try { imageReader?.close() } catch (_: Exception) {}
         try { mediaProjection?.stop() } catch (_: Exception) {}
@@ -237,6 +211,6 @@ class ScreenMonitorService : Service() {
         super.onDestroy()
         handler.removeCallbacksAndMessages(null)
         releaseProjection()
-        try { recognizer.close() } catch (_: Exception) {}
+        thaiOcr.release()
     }
 }
