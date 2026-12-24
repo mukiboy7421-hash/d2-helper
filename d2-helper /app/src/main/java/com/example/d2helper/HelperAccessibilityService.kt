@@ -433,11 +433,38 @@ class HelperAccessibilityService : AccessibilityService() {
                                     botMode = BotMode.WALKING
                                     nextDirSwitchMs = 0L
                                     lastHp = AppState.lastHpPercent
-                                fun hideOverlay() {
+                                                setStatus("เริ่มเดินหามอน...")
+                                } else {
+                                    setStatus("หยุดชั่วคราว")
+                                }
+                                updateToggleUi()
+                            }
+                            true
+                        }
+                        else -> false
+                    }
+                }
+                btnStart.setOnTouchListener(dragListener)
+                bar.setOnTouchListener(dragListener)
+
+                try {
+                    m.addView(root, params)
+                } catch (_: Exception) {
+                    params.type = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                    m.addView(root, params)
+                }
+                overlayRoot = root
+            } catch (e: Exception) {
+                Toast.makeText(this, "เปิดแถบลอยไม่สำเร็จ: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    fun hideOverlay() {
         handler.post {
             try { overlayRoot?.let { wm?.removeView(it) } } catch (_: Exception) {}
             overlayRoot = null; panelView = null; toggleBtn = null; statusText = null; debugText = null
         }
     }
-                                }
-                                
+}
+
