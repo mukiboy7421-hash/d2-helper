@@ -80,7 +80,7 @@ object AppState {
     @Volatile var lootRareYellow = true
     @Volatile var lootUniqueGold = true
     @Volatile var lootSetGreen = true
-        val walkAndAttack: Boolean = true
+        var walkAndAttack: Boolean = true
     
 
     fun loadPrefs(context: Context) {
