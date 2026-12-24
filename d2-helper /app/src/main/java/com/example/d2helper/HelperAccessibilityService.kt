@@ -433,4 +433,11 @@ class HelperAccessibilityService : AccessibilityService() {
                                     botMode = BotMode.WALKING
                                     nextDirSwitchMs = 0L
                                     lastHp = AppState.lastHpPercent
-                            
+                                fun hideOverlay() {
+        handler.post {
+            try { overlayRoot?.let { wm?.removeView(it) } } catch (_: Exception) {}
+            overlayRoot = null; panelView = null; toggleBtn = null; statusText = null; debugText = null
+        }
+    }
+                                }
+                                
