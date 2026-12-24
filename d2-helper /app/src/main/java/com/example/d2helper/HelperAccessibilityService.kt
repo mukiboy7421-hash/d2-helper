@@ -508,5 +508,96 @@ class HelperAccessibilityService : AccessibilityService() {
                     addView(listContainer)
                 }
 
-                panel.addView(status)
+                                panel.addView(status)
+                panel.addView(walkSwitch)
+                panel.addView(dirSpinner)
+                panel.addView(lootRow)
+                panel.addView(areaLv)
+                panel.addView(spinner)
+                panel.addView(scroll)
+
+                root.addView(bar)
+                root.addView(panel)
+
+                val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                } else {
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                }
+
+                val params = WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    overlayType,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT
+                ).apply {
+                    gravity = Gravity.TOP or Gravity.START
+                    x = 36
+                    y = 140
+                }
+
+                var startX = 0
+                var startY = 0
+                var touchX = 0f
+                var touchY = 0f
+
+                badge.setOnTouchListener { _, event ->
+                    when (event.action) {
+                        MotionEvent.ACTION_DOWN -> {
+                            startX = params.x
+                            startY = params.y
+                            touchX = event.rawX
+                            touchY = event.rawY
+                            true
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            params.x = startX + (event.rawX - touchX).toInt()
+                            params.y = startY + (event.rawY - touchY).toInt()
+                            windowManager?.updateViewLayout(root, params)
+                            true
+                        }
+                        else -> false
+                    }
+                }
+
+                overlayRoot = root
+                expandedPanel = panel
+                statusText = status
+                badgeText = badge
+                toggleBtn = toggle
+                monsterListLayout = listContainer
+                areaLevelText = areaLv
+
+                val wm = windowManager ?: (getSystemService(WINDOW_SERVICE) as WindowManager)
+                windowManager = wm
+                try {
+                    wm.addView(root, params)
+                } catch (_: Exception) {
+                    params.type = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                    wm.addView(root, params)
+                }
+                refreshMonsterList()
+                updateHud()
+                Toast.makeText(this, "เปิดแถบลอย $APP_VERSION สำเร็จ!", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(this, "เปิดแถบลอยไม่สำเร็จ: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    fun hideOverlay() {
+        AppState.isRunning = false
+        uiHandler.removeCallbacks(autoLoop)
+        overlayRoot?.let {
+            try {
+                windowManager?.removeView(it)
+            } catch (_: Exception) {}
+        }
+        overlayRoot = null
+        expandedPanel = null
+    }
+}
+
       
