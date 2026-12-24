@@ -5,12 +5,11 @@ import android.accessibilityservice.GestureDescription
 import android.graphics.Color
 import android.graphics.Path
 import android.graphics.PixelFormat
-import android.graphics.Typeface
+import android.graphics.Point
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.util.DisplayMetrics
 import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.MotionEvent
@@ -26,55 +25,160 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
-import kotlin.math.cos
-import kotlin.math.sin
 
 class HelperAccessibilityService : AccessibilityService() {
 
     companion object {
-        const val APP_VERSION = "v1.7"
-        private const val PICKUP_BTN_X = 0.95f
-        private const val PICKUP_BTN_Y = 0.34f
+        const val APP_VERSION = "v1.8"
 
+        // พิกัดปุ่มจากภาพหน้าจอแนวนอนของเกม
+        const val JOY_CENTER_X = 0.11f
+        const val JOY_CENTER_Y = 0.82f
+        const val ATTACK_BTN_X = 0.92f
+        const val ATTACK_BTN_Y = 0.84f
+        const val POTION_BTN_X = 0.35f
+        const val POTION_BTN_Y = 0.92f
+        const val PICKUP_BTN_X = 0.95f
+        const val PICKUP_BTN_Y = 0.34f
+
+        private val GOLD_KEYWORDS = listOf("gold", "coin", "ทอง")
+        private val ITEM_KEYWORDS = listOf(
+            "potion", "scroll", "ring", "amulet", "rune", "gem", "charm",
+            "sword", "axe", "bow", "helm", "armor", "shield", "boots",
+            "gloves", "belt", "wand", "staff", "cap", "sash", "key", "tome"
+        )
+
+        @Volatile
         var instance: HelperAccessibilityService? = null
-        @Volatile var autoWalkEnabled: Boolean = true
-        @Volatile var lootItemsEnabled: Boolean = false
-        @Volatile var lootGoldEnabled: Boolean = true
-        @Volatile var blockAttackUntil: Long = 0L
-        @Volatile var sawGoldRecentlyUntil: Long = 0L
-        @Volatile var sawItemRecentlyUntil: Long = 0L
-        @Volatile var stuckCount: Int = 0
-        @Volatile var walkDirectionMode: Int = 0 // 0=Auto sweep, 1=Right, 2=Down, 3=Left, 4=Up
+            private set
     }
 
+    private enum class BotMode { WALKING, FIGHTING }
+
+    private val handler = Handler(Looper.getMainLooper())
     private var windowManager: WindowManager? = null
     private var overlayRoot: LinearLayout? = null
-    private var expandedPanel: LinearLayout? = null
-    private var statusText: TextView? = null
-    private var badgeText: TextView? = null
+    private var panelView: LinearLayout? = null
     private var toggleBtn: Button? = null
-    private var monsterListLayout: LinearLayout? = null
-    private var areaLevelText: TextView? = null
-    private val uiHandler = Handler(Looper.getMainLooper())
-    private var isExpanded = false
+    private var statusText: TextView? = null
+    private var monsterListContainer: LinearLayout? = null
 
-    private var lastPickupTime = 0L
-    private var stepCounter = 0
-    private var straightSteps = 0
-    private var walkAngleIndex = 0
-    private val walkAngles = doubleArrayOf(
-        0.0,               // Right
-        Math.PI * 0.5,     // Down
-        Math.PI,           // Left
-        Math.PI * 1.5      // Up
-    )
+    private var botMode = BotMode.WALKING
+    private var isGestureBusy = false
+    private var walkDirection = 0 // 0=อัตโนมัติ, 1=ขวา, 2=ลง, 3=ซ้าย, 4=ขึ้น
+    private var currentDirIndex = 0
+    private var walkStepsInDir = 0
+    private var combatBurstLeft = 0
+    private var lastPotionMs = 0L
+    private var lastPickupMs = 0L
+    private var lastSeenHp = 100
+    private var monsterSeenAtMs = 0L
+    private var lootItemsEnabled = true
+    private var lootGoldEnabled = true
 
     private val autoLoop = object : Runnable {
         override fun run() {
-            if (AppState.isRunning) {
-                runStep()
+            if (!AppState.isRunning) {
+                updateToggleUi()
+                handler.postDelayed(this, 300L)
+                return
             }
-            uiHandler.postDelayed(this, 1000L)
+
+            if (isGestureBusy) {
+                handler.postDelayed(this, 100L)
+                return
+            }
+
+            val now = System.currentTimeMillis()
+            val hpNow = AppState.lastHpPercent
+
+            // ตรวจว่าโดนมอนตี (เลือดลด) -> หยุดเดินแล้วสวนกลับทันที
+            if (hpNow < lastSeenHp && hpNow > 0) {
+                monsterSeenAtMs = now
+                botMode = BotMode.FIGHTING
+                combatBurstLeft = 4
+            }
+            lastSeenHp = hpNow
+
+            // ปั้มเลือดอัตโนมัติเมื่อเลือดต่ำ
+            if (hpNow in 1 until AppState.hpThreshold && (now - lastPotionMs) >= AppState.potionCooldownMs) {
+                lastPotionMs = now
+                tapNormalized(POTION_BTN_X, POTION_BTN_Y, 60L)
+                setStatus("ปั้มเลือด (${hpNow}%)")
+                handler.postDelayed(this, 220L)
+                return
+            }
+
+            // เก็บของ/เงินเฉพาะเมื่อ OCR อ่านเจอคำตรงเงื่อนไข
+            if ((now - lastPickupMs) > 1200L && shouldTapLoot(AppState.lastDetectedText)) {
+                lastPickupMs = now
+                tapNormalized(PICKUP_BTN_X, PICKUP_BTN_Y, 60L)
+                setStatus("เก็บของตามเงื่อนไข")
+                handler.postDelayed(this, 220L)
+                return
+            }
+
+            // ตรวจชื่อมอนจาก OCR เทียบกับตัวที่ติ๊กไว้
+            if (hasSelectedMonsterInOcr(AppState.lastDetectedText)) {
+                monsterSeenAtMs = now
+            }
+
+            val recentlySawMonster = (now - monsterSeenAtMs) < 2200L
+            val (sw, sh) = getScreenSize()
+            val joyX = sw * JOY_CENTER_X
+            val joyY = sh * JOY_CENTER_Y
+            val atkX = sw * ATTACK_BTN_X
+            val atkY = sh * ATTACK_BTN_Y
+
+            when (botMode) {
+                BotMode.WALKING -> {
+                    if (recentlySawMonster) {
+                        botMode = BotMode.FIGHTING
+                        combatBurstLeft = 4
+                        setStatus("เจอมอน! หยุดตีรัว")
+                        handler.postDelayed(this, 80L)
+                        return
+                    }
+
+                    val dir = if (walkDirection in 1..4) walkDirection - 1 else currentDirIndex
+                    val dx = when (dir) { 0 -> 1f; 2 -> -1f; else -> 0f }
+                    val dy = when (dir) { 1 -> 1f; 3 -> -1f; else -> 0f }
+                    val radius = (minOf(sw, sh) * 0.14f).coerceAtLeast(110f)
+                    val dirLabel = when (dir) { 0 -> "ขวา"; 1 -> "ลง"; 2 -> "ซ้าย"; else -> "ขึ้น" }
+
+                    setStatus("เดินยาวไปทาง$dirLabel...")
+                    performLongWalk(
+                        startX = joyX,
+                        startY = joyY,
+                        endX = joyX + dx * radius,
+                        endY = joyY + dy * radius,
+                        durationMs = 1800L
+                    )
+
+                    walkStepsInDir++
+                    if (walkDirection == 0 && walkStepsInDir >= 4) {
+                        walkStepsInDir = 0
+                        currentDirIndex = (currentDirIndex + 1) % 4
+                    }
+                    handler.postDelayed(this, 1850L)
+                }
+
+                BotMode.FIGHTING -> {
+                    if (combatBurstLeft > 0) {
+                        setStatus("กำลังตีรัว (${combatBurstLeft})")
+                        performQuickTap(atkX, atkY, 60L)
+                        combatBurstLeft--
+                        handler.postDelayed(this, 180L)
+                    } else if (recentlySawMonster) {
+                        combatBurstLeft = 3
+                        handler.postDelayed(this, 150L)
+                    } else {
+                        botMode = BotMode.WALKING
+                        setStatus("เดินหามอนต่อ...")
+                        handler.postDelayed(this, 150L)
+                    }
+                }
+            }
         }
     }
 
@@ -83,521 +187,327 @@ class HelperAccessibilityService : AccessibilityService() {
         instance = this
         MonsterDatabase.load(this)
         AppState.loadPrefs(this)
+        val p = getSharedPreferences(AppState.PREFS_NAME, MODE_PRIVATE)
+        walkDirection = p.getInt("walk_dir_v18", 0)
+        lootItemsEnabled = p.getBoolean("loot_items_v18", true)
+        lootGoldEnabled = p.getBoolean("loot_gold_v18", true)
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        handler.post(autoLoop)
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        // ใช้ลูปจับจังหวะจาก autoLoop และ OCR จาก ScreenMonitorService
+    }
 
     override fun onInterrupt() {
         AppState.isRunning = false
-        uiHandler.removeCallbacks(autoLoop)
+        updateToggleUi()
     }
 
     override fun onDestroy() {
-        hideOverlay()
-        instance = null
         super.onDestroy()
+        handler.removeCallbacksAndMessages(null)
+        hideOverlay()
+        if (instance === this) instance = null
+    }
+
+    fun notifyMonsterMatched() {
+        monsterSeenAtMs = System.currentTimeMillis()
+        botMode = BotMode.FIGHTING
+        combatBurstLeft = 4
+    }
+
+    fun tapPotion() {
+        val now = System.currentTimeMillis()
+        if ((now - lastPotionMs) < AppState.potionCooldownMs) return
+        lastPotionMs = now
+        tapNormalized(POTION_BTN_X, POTION_BTN_Y, 60L)
+    }
+
+    fun tapAttack() {
+        notifyMonsterMatched()
+        tapNormalized(ATTACK_BTN_X, ATTACK_BTN_Y, 60L)
+    }
+
+    fun tapNormalized(nx: Float, ny: Float, durationMs: Long = 60L) {
+        val (sw, sh) = getScreenSize()
+        performQuickTap(sw * nx, sh * ny, durationMs)
+    }
+
+    private fun shouldTapLoot(rawText: String): Boolean {
+        val lower = rawText.lowercase()
+        if (lower.isBlank() || lower == "-") return false
+        val hitGold = lootGoldEnabled && GOLD_KEYWORDS.any { lower.contains(it) }
+        val hitItem = lootItemsEnabled && ITEM_KEYWORDS.any { lower.contains(it) }
+        return hitGold || hitItem
+    }
+
+    private fun hasSelectedMonsterInOcr(rawText: String): Boolean {
+        val lower = rawText.lowercase()
+        if (lower.isBlank() || lower == "-") return false
+        val selected = AppState.getSelectedMonsters(this, AppState.currentAreaId)
+        if (selected.isEmpty()) return false
+        return selected.any { name ->
+            val clean = name.trim().lowercase()
+            clean.isNotEmpty() && lower.contains(clean) && !MonsterDatabase.allNpcs.any { it.equals(name, true) }
+        }
     }
 
     private fun getScreenSize(): Pair<Int, Int> {
         val wm = windowManager ?: (getSystemService(WINDOW_SERVICE) as WindowManager)
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val b = wm.currentWindowMetrics.bounds
-            Pair(b.width(), b.height())
+            val bounds = wm.currentWindowMetrics.bounds
+            bounds.width() to bounds.height()
         } else {
-            val dm = DisplayMetrics()
+            val p = Point()
             @Suppress("DEPRECATION")
-            wm.defaultDisplay.getRealMetrics(dm)
-            Pair(dm.widthPixels, dm.heightPixels)
+            wm.defaultDisplay.getRealSize(p)
+            p.x to p.y
         }
     }
 
-    private fun makeCircle(color: Int): GradientDrawable {
-        return GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(color)
-            setStroke(3, Color.argb(200, 255, 255, 255))
-        }
-    }
-
-    private fun makePill(color: Int): GradientDrawable {
-        return GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = 60f
-            setColor(color)
-            setStroke(2, Color.argb(110, 255, 255, 255))
-        }
-    }
-
-    private fun makeRoundedRect(color: Int): GradientDrawable {
-        return GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = 28f
-            setColor(color)
-            setStroke(2, Color.argb(90, 255, 255, 255))
-        }
-    }
-
-    private fun runStep() {
-        val now = System.currentTimeMillis()
-        val sawGold = now < sawGoldRecentlyUntil
-        val sawItem = now < sawItemRecentlyUntil
-
-        // Strict loot check: ONLY press pickup when OCR actually sees a matching drop
-        if (now - lastPickupTime > 2000L) {
-            if (sawGold && lootGoldEnabled) {
-                lastPickupTime = now
-                sawGoldRecentlyUntil = 0L
-                tapNormalized(PICKUP_BTN_X, PICKUP_BTN_Y, "เก็บเงิน")
-                return
-            } else if (sawItem && lootItemsEnabled) {
-                lastPickupTime = now
-                sawItemRecentlyUntil = 0L
-                tapNormalized(PICKUP_BTN_X, PICKUP_BTN_Y, "เก็บของ")
-                return
-            }
-        }
-
-        val blocked = now < blockAttackUntil
-        stepCounter++
-
-        if (autoWalkEnabled && (blocked || stepCounter % 2 == 1)) {
-            if (walkDirectionMode in 1..4) {
-                walkAngleIndex = walkDirectionMode - 1
-            } else if (stuckCount >= 2) {
-                // Hit a wall/obstacle -> turn 90 degrees and reset counter
-                walkAngleIndex = (walkAngleIndex + 1) % walkAngles.size
-                stuckCount = 0
-                straightSteps = 0
-                AppState.lastStatus = "หลบกำแพง"
-            } else if (straightSteps >= 8) {
-                // Walk long straight sweep before turning to cover the map
-                walkAngleIndex = (walkAngleIndex + 1) % walkAngles.size
-                straightSteps = 0
-            }
-
-            straightSteps++
-            val angle = walkAngles[walkAngleIndex % walkAngles.size]
-            val dirName = when (walkAngleIndex % walkAngles.size) {
-                0 -> "ขวา"
-                1 -> "ลง"
-                2 -> "ซ้าย"
-                else -> "ขึ้น"
-            }
-            AppState.lastStatus = if (blocked) "เลี่ยงNPC" else "เดิน$dirName"
-            dragJoystick(angle, 780L)
-            return
-        }
-
-        if (!blocked) {
-            tapNormalized(AppState.attackBtnX, AppState.attackBtnY, "ตี")
-            uiHandler.postDelayed({
-                if (AppState.isRunning && System.currentTimeMillis() >= blockAttackUntil) {
-                    tapNormalized(AppState.attackBtnX, AppState.attackBtnY, "ตี")
-                }
-            }, 260L)
-        }
-    }
-
-    fun tapNormalized(nx: Float, ny: Float, label: String = "แตะ") {
-        val (w, h) = getScreenSize()
-        val x = (nx.coerceIn(0.01f, 0.99f)) * w
-        val y = (ny.coerceIn(0.01f, 0.99f)) * h
-        val path = Path().apply { moveTo(x, y) }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 80))
-            .build()
-        val ok = dispatchGesture(gesture, object : GestureResultCallback() {
-            override fun onCompleted(gestureDescription: GestureDescription?) {
-                AppState.lastStatus = "${label}OK"
-                updateHud()
-            }
-            override fun onCancelled(gestureDescription: GestureDescription?) {
-                AppState.lastStatus = "${label}ถูกบล็อก"
-                updateHud()
-            }
-        }, uiHandler)
-        if (!ok) {
-            AppState.lastStatus = "ส่งคำสั่งไม่สำเร็จ"
-            updateHud()
-        }
-    }
-
-    fun dragJoystick(angleRad: Double, durationMs: Long = 780L) {
-        val (w, h) = getScreenSize()
-        val sx = AppState.joyCenterX * w
-        val sy = AppState.joyCenterY * h
-        val radiusX = 0.065f * w
-        val radiusY = 0.12f * h
-        val ex = (sx + (cos(angleRad) * radiusX).toFloat()).coerceIn(10f, w - 10f)
-        val ey = (sy + (sin(angleRad) * radiusY).toFloat()).coerceIn(10f, h - 10f)
-
+    private fun performLongWalk(
+        startX: Float,
+        startY: Float,
+        endX: Float,
+        endY: Float,
+        durationMs: Long
+    ) {
         val path = Path().apply {
-            moveTo(sx, sy)
-            lineTo(ex, ey)
-            lineTo(ex + 1f, ey)
-            lineTo(ex, ey + 1f)
-            lineTo(ex - 1f, ey)
-            lineTo(ex, ey)
+            moveTo(startX, startY)
+            lineTo(endX, endY)
+            lineTo(endX, endY)
         }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
-            .build()
+        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        isGestureBusy = true
         dispatchGesture(gesture, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
-                updateHud()
+                isGestureBusy = false
             }
+
             override fun onCancelled(gestureDescription: GestureDescription?) {
-                AppState.lastStatus = "เดินถูกบล็อก"
-                updateHud()
+                isGestureBusy = false
             }
-        }, uiHandler)
+        }, null)
     }
 
-    fun updateHud() {
-        uiHandler.post {
-            val btn = toggleBtn
-            if (btn != null) {
-                if (AppState.isRunning) {
-                    btn.text = "■"
-                    btn.background = makeCircle(Color.rgb(230, 120, 20))
-                } else {
-                    btn.text = "▶"
-                    btn.background = makeCircle(Color.rgb(32, 185, 95))
-                }
+    private fun performQuickTap(x: Float, y: Float, durationMs: Long) {
+        val path = Path().apply { moveTo(x, y) }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        isGestureBusy = true
+        dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                isGestureBusy = false
             }
-            badgeText?.text = "$APP_VERSION | HP:${AppState.lastHpPercent}%\n${AppState.lastStatus}"
-            statusText?.text = "D2 Helper $APP_VERSION\nเป้าหมาย: ${AppState.lastDetectedText}\nสถานะ: ${AppState.lastStatus}"
+
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                isGestureBusy = false
+            }
+        }, null)
+    }
+
+    private fun saveExtraPrefs() {
+        getSharedPreferences(AppState.PREFS_NAME, MODE_PRIVATE).edit()
+            .putInt("walk_dir_v18", walkDirection)
+            .putBoolean("loot_items_v18", lootItemsEnabled)
+            .putBoolean("loot_gold_v18", lootGoldEnabled)
+            .apply()
+    }
+
+    private fun setStatus(msg: String) {
+        AppState.lastStatus = msg
+        handler.post { statusText?.text = "สถานะ: $msg" }
+    }
+
+    private fun circleBg(colorHex: String): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor(colorHex))
         }
     }
 
-    fun refreshMonsterList() {
-        uiHandler.post {
-            val container = monsterListLayout ?: return@post
-            container.removeAllViews()
-            val area = MonsterDatabase.areas.find { it.id == AppState.currentAreaId } ?: return@post
-            val lv = area.levelFor(AppState.difficulty)
-            areaLevelText?.text = "แมพ: ${area.name} | Lv.$lv (${AppState.difficulty})"
+    private fun pillBg(colorHex: String, radiusPx: Float = 48f): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radiusPx
+            setColor(Color.parseColor(colorHex))
+        }
+    }
 
-            val ctx = ContextThemeWrapper(this, android.R.style.Theme_DeviceDefault)
-
-            if (area.npcs.isNotEmpty()) {
-                val npcView = TextView(ctx).apply {
-                    text = "NPC (ห้ามตี): ${area.npcs.joinToString(", ")}"
-                    setTextColor(Color.rgb(255, 215, 100))
-                    textSize = 12f
-                    setPadding(0, 4, 0, 8)
-                }
-                container.addView(npcView)
-            }
-
-            if (area.monsters.isEmpty()) {
-                val empty = TextView(ctx).apply {
-                    text = "เมืองปลอดภัย (ไม่มีมอนสเตอร์)"
-                    setTextColor(Color.LTGRAY)
-                    textSize = 12f
-                }
-                container.addView(empty)
-                return@post
-            }
-
-            val selected = AppState.getSelectedMonsters(this, area.id)
-            area.monsters.forEach { m ->
-                val cb = CheckBox(ctx).apply {
-                    text = "${m.name} (Lv.$lv) ${if (m.note.isNotEmpty()) "- ${m.note}" else ""}"
-                    setTextColor(Color.WHITE)
-                    textSize = 12f
-                    isChecked = selected.contains(m.name)
-                    setOnCheckedChangeListener { _, checked ->
-                        val updated = AppState.getSelectedMonsters(this@HelperAccessibilityService, area.id)
-                        if (checked) updated.add(m.name) else updated.remove(m.name)
-                        AppState.saveSelectedMonsters(this@HelperAccessibilityService, area.id, updated)
-                    }
-                }
-                container.addView(cb)
+    private fun updateToggleUi() {
+        handler.post {
+            val running = AppState.isRunning
+            toggleBtn?.apply {
+                text = if (running) "■" else "▶"
+                background = circleBg(if (running) "#EF6C00" else "#2E7D32")
             }
         }
     }
 
     fun showOverlay() {
-        uiHandler.post {
-            if (overlayRoot != null) {
-                Toast.makeText(this, "แถบลอย $APP_VERSION เปิดอยู่แล้ว", Toast.LENGTH_SHORT).show()
-                return@post
-            }
+        handler.post {
+            if (overlayRoot != null) return@post
             try {
-                MonsterDatabase.load(this)
-                AppState.loadPrefs(this)
+                val wm = windowManager ?: (getSystemService(WINDOW_SERVICE) as WindowManager)
+                windowManager = wm
                 val ctx = ContextThemeWrapper(this, android.R.style.Theme_DeviceDefault)
 
                 val root = LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL
+                    setPadding(8, 8, 8, 8)
                 }
 
                 val bar = LinearLayout(ctx).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    background = makePill(Color.argb(225, 18, 22, 32))
-                    setPadding(12, 10, 14, 10)
+                    background = pillBg("#CC1E1E1E", 60f)
+                    setPadding(16, 10, 16, 10)
                 }
 
-                val toggle = Button(ctx).apply {
-                    text = "▶"
+                val btnStartStop = Button(ctx).apply {
+                    text = if (AppState.isRunning) "■" else "▶"
                     textSize = 20f
-                    typeface = Typeface.DEFAULT_BOLD
                     setTextColor(Color.WHITE)
-                    background = makeCircle(Color.rgb(32, 185, 95))
-                    layoutParams = LinearLayout.LayoutParams(108, 108)
-                    setPadding(0, 0, 0, 0)
+                    background = circleBg(if (AppState.isRunning) "#EF6C00" else "#2E7D32")
+                    layoutParams = LinearLayout.LayoutParams(104, 104).apply { rightMargin = 12 }
                     setOnClickListener {
                         AppState.isRunning = !AppState.isRunning
-                        uiHandler.removeCallbacks(autoLoop)
                         if (AppState.isRunning) {
-                            straightSteps = 0
-                            AppState.lastStatus = "เริ่มทำงาน"
-                            uiHandler.post(autoLoop)
+                            botMode = BotMode.WALKING
+                            lastSeenHp = AppState.lastHpPercent
+                            setStatus("เริ่มเดินยาวหามอน...")
                         } else {
-                            AppState.lastStatus = "หยุดพัก"
+                            setStatus("หยุดชั่วคราว")
                         }
-                        updateHud()
+                        updateToggleUi()
                     }
                 }
+                toggleBtn = btnStartStop
 
-                val badge = TextView(ctx).apply {
-                    text = "$APP_VERSION | HP:100%\nพร้อม"
-                    setTextColor(Color.WHITE)
-                    textSize = 11f
-                    setPadding(16, 4, 16, 4)
+                val verLabel = TextView(ctx).apply {
+                    text = APP_VERSION
+                    textSize = 12f
+                    setTextColor(Color.LTGRAY)
+                    setPadding(4, 0, 12, 0)
                 }
 
-                val expandBtn = Button(ctx).apply {
+                val btnMenu = Button(ctx).apply {
                     text = "⚙"
-                    textSize = 17f
+                    textSize = 16f
                     setTextColor(Color.WHITE)
-                    background = makeCircle(Color.rgb(65, 105, 195))
-                    layoutParams = LinearLayout.LayoutParams(82, 82).apply {
-                        marginEnd = 10
-                    }
-                    setPadding(0, 0, 0, 0)
+                    background = pillBg("#444444", 32f)
+                    layoutParams = LinearLayout.LayoutParams(82, 82).apply { rightMargin = 8 }
                     setOnClickListener {
-                        isExpanded = !isExpanded
-                        expandedPanel?.visibility = if (isExpanded) View.VISIBLE else View.GONE
-                        if (isExpanded) refreshMonsterList()
+                        val pv = panelView ?: return@setOnClickListener
+                        pv.visibility = if (pv.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                        if (pv.visibility == View.VISIBLE) refreshMonsterList(ctx)
                     }
                 }
 
-                val closeBtn = Button(ctx).apply {
+                val btnClose = Button(ctx).apply {
                     text = "✕"
                     textSize = 15f
                     setTextColor(Color.WHITE)
-                    background = makeCircle(Color.rgb(175, 55, 55))
-                    layoutParams = LinearLayout.LayoutParams(76, 76)
-                    setPadding(0, 0, 0, 0)
-                    setOnClickListener { hideOverlay() }
+                    background = pillBg("#8B2635", 32f)
+                    layoutParams = LinearLayout.LayoutParams(82, 82)
+                    setOnClickListener {
+                        AppState.isRunning = false
+                        hideOverlay()
+                    }
                 }
 
-                bar.addView(toggle)
-                bar.addView(badge)
-                bar.addView(expandBtn)
-                bar.addView(closeBtn)
+                bar.addView(btnStartStop)
+                bar.addView(verLabel)
+                bar.addView(btnMenu)
+                bar.addView(btnClose)
 
                 val panel = LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL
-                    visibility = View.GONE
-                    background = makeRoundedRect(Color.argb(230, 18, 22, 32))
+                    background = pillBg("#EE1A1A1A", 24f)
                     setPadding(20, 16, 20, 16)
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        topMargin = 10
+                    visibility = View.GONE
+                    layoutParams = LinearLayout.LayoutParams(520, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = 8
                     }
                 }
+                panelView = panel
 
                 val status = TextView(ctx).apply {
-                    text = "D2 Helper $APP_VERSION"
-                    setTextColor(Color.CYAN)
+                    text = "สถานะ: ${AppState.lastStatus}"
                     textSize = 12f
-                }
-
-                val walkSwitch = CheckBox(ctx).apply {
-                    text = "เดินกวาดแมพ (หลบกำแพง)"
                     setTextColor(Color.YELLOW)
-                    textSize = 12f
-                    isChecked = autoWalkEnabled
-                    setOnCheckedChangeListener { _, checked -> autoWalkEnabled = checked }
+                    setPadding(0, 0, 0, 10)
                 }
-
-                val dirOptions = listOf("ทิศ: อัตโนมัติ (กวาด+หลบกำแพง)", "ทิศ: ขวา", "ทิศ: ลง", "ทิศ: ซ้าย", "ทิศ: ขึ้น")
-                val dirSpinner = Spinner(ctx).apply {
-                    adapter = ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, dirOptions)
-                    setSelection(walkDirectionMode)
-                    onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                        override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                            walkDirectionMode = position
-                            straightSteps = 0
-                        }
-                        override fun onNothingSelected(parent: AdapterView<*>?) {}
-                    }
-                }
-
-                val lootRow = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                }
+                statusText = status
+                panel.addView(status)
 
                 val cbItems = CheckBox(ctx).apply {
                     text = "เก็บของ (Items)"
-                    setTextColor(Color.rgb(180, 230, 255))
-                    textSize = 12f
+                    setTextColor(Color.WHITE)
                     isChecked = lootItemsEnabled
                     setOnCheckedChangeListener { _, checked ->
                         lootItemsEnabled = checked
-                        if (!checked) sawItemRecentlyUntil = 0L
+                        saveExtraPrefs()
                     }
                 }
-
                 val cbGold = CheckBox(ctx).apply {
                     text = "เก็บเงิน (Gold)"
-                    setTextColor(Color.rgb(255, 220, 100))
-                    textSize = 12f
+                    setTextColor(Color.WHITE)
                     isChecked = lootGoldEnabled
                     setOnCheckedChangeListener { _, checked ->
                         lootGoldEnabled = checked
-                        if (!checked) sawGoldRecentlyUntil = 0L
+                        saveExtraPrefs()
                     }
                 }
+                panel.addView(cbItems)
+                panel.addView(cbGold)
 
-                lootRow.addView(cbItems)
-                lootRow.addView(cbGold)
-
-                val areaLv = TextView(ctx).apply {
-                    text = ""
-                    setTextColor(Color.GREEN)
-                    textSize = 13f
-                    setPadding(0, 6, 0, 6)
+                val dirLabel = TextView(ctx).apply {
+                    text = "ทิศทางเดิน:"
+                    textSize = 12f
+                    setTextColor(Color.LTGRAY)
+                    setPadding(0, 8, 0, 2)
                 }
+                panel.addView(dirLabel)
 
-                val areaNames = MonsterDatabase.areas.map { it.name }
-                val spinner = Spinner(ctx).apply {
-                    adapter = ArrayAdapter(
-                        ctx,
-                        android.R.layout.simple_spinner_dropdown_item,
-                        areaNames
-                    )
-                    val idx = MonsterDatabase.areas.indexOfFirst { it.id == AppState.currentAreaId }.coerceAtLeast(0)
-                    setSelection(idx)
+                val dirNames = listOf("อัตโนมัติ (วน 4 ทิศ)", "เดินขวา", "เดินลง", "เดินซ้าย", "เดินขึ้น")
+                val dirSpinner = Spinner(ctx).apply {
+                    adapter = ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, dirNames)
+                    setSelection(walkDirection.coerceIn(0, 4))
                     onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                         override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                            AppState.currentAreaId = MonsterDatabase.areas[position].id
-                            AppState.savePrefs(this@HelperAccessibilityService)
-                            refreshMonsterList()
+                            walkDirection = position
+                            saveExtraPrefs()
                         }
                         override fun onNothingSelected(parent: AdapterView<*>?) {}
                     }
                 }
-
-                val listContainer = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.VERTICAL
-                }
-
-                val scroll = ScrollView(ctx).apply {
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        240
-                    )
-                    addView(listContainer)
-                }
-
-                                panel.addView(status)
-                panel.addView(walkSwitch)
                 panel.addView(dirSpinner)
-                panel.addView(lootRow)
-                panel.addView(areaLv)
-                panel.addView(spinner)
-                panel.addView(scroll)
 
-                root.addView(bar)
-                root.addView(panel)
-
-                val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                } else {
-                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                val areaLabel = TextView(ctx).apply {
+                    text = "แผนที่ (${AppState.difficulty}):"
+                    textSize = 12f
+                    setTextColor(Color.LTGRAY)
+                    setPadding(0, 8, 0, 2)
                 }
+                panel.addView(areaLabel)
 
-                val params = WindowManager.LayoutParams(
-                    WindowManager.LayoutParams.WRAP_CONTENT,
-                    WindowManager.LayoutParams.WRAP_CONTENT,
-                    overlayType,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                    PixelFormat.TRANSLUCENT
-                ).apply {
-                    gravity = Gravity.TOP or Gravity.START
-                    x = 36
-                    y = 140
-                }
-
-                var startX = 0
-                var startY = 0
-                var touchX = 0f
-                var touchY = 0f
-
-                badge.setOnTouchListener { _, event ->
-                    when (event.action) {
-                        MotionEvent.ACTION_DOWN -> {
-                            startX = params.x
-                            startY = params.y
-                            touchX = event.rawX
-                            touchY = event.rawY
-                            true
+                val areas = MonsterDatabase.areas
+                if (areas.isNotEmpty()) {
+                    val areaNames = areas.map { "${it.name} (lv.${it.levelFor(AppState.difficulty)})" }
+                    val areaSpinner = Spinner(ctx).apply {
+                        adapter = ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, areaNames)
+                        val idx = areas.indexOfFirst { it.id == AppState.currentAreaId }.coerceAtLeast(0)
+                        setSelection(idx)
+                        onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                                AppState.currentAreaId = areas[position].id
+                                AppState.savePrefs(this@HelperAccessibilityService)
+                                refreshMonsterList(ctx)
+                            }
+                            override fun onNothingSelected(parent: AdapterView<*>?) {}
                         }
-                        MotionEvent.ACTION_MOVE -> {
-                            params.x = startX + (event.rawX - touchX).toInt()
-                            params.y = startY + (event.rawY - touchY).toInt()
-                            windowManager?.updateViewLayout(root, params)
-                            true
-                        }
-                        else -> false
                     }
-                }
-
-                overlayRoot = root
-                expandedPanel = panel
-                statusText = status
-                badgeText = badge
-                toggleBtn = toggle
-                monsterListLayout = listContainer
-                areaLevelText = areaLv
-
-                val wm = windowManager ?: (getSystemService(WINDOW_SERVICE) as WindowManager)
-                windowManager = wm
-                try {
-                    wm.addView(root, params)
-                } catch (_: Exception) {
-                    params.type = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
-                    wm.addView(root, params)
-                }
-                refreshMonsterList()
-                updateHud()
-                Toast.makeText(this, "เปิดแถบลอย $APP_VERSION สำเร็จ!", Toast.LENGTH_SHORT).show()
-            } catch (e: Exception) {
-                Toast.makeText(this, "เปิดแถบลอยไม่สำเร็จ: ${e.message}", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-
-    fun hideOverlay() {
-        AppState.isRunning = false
-        uiHandler.removeCallbacks(autoLoop)
-        overlayRoot?.let {
-            try {
-                windowManager?.removeView(it)
-            } catch (_: Exception) {}
-        }
-        overlayRoot = null
-        expandedPanel = null
-    }
-}
-
-      
+                   
