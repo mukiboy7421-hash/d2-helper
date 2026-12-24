@@ -3,17 +3,8 @@ package com.example.d2helper
 import android.content.Context
 import org.json.JSONObject
 
-data class MonsterEntry(
-    val name: String,
-    val note: String = ""
-)
-
-data class AreaData(
-    val id: String,
-    val name: String,
-    val npcs: List<String>,
-    val monsters: List<MonsterEntry>
-)
+data class MonsterEntry(val name: String, val note: String = "")
+data class AreaData(val id: String, val name: String, val npcs: List<String>, val monsters: List<MonsterEntry>)
 
 object MonsterDatabase {
     var allNpcs: Set<String> = emptySet()
@@ -24,106 +15,99 @@ object MonsterDatabase {
     fun load(context: Context) {
         if (areas.isNotEmpty()) return
         try {
-            val jsonStr = context.assets.open("monsters.json").bufferedReader().use { it.readText() }
-            val root = JSONObject(jsonStr)
-
+            val root = JSONObject(context.assets.open("monsters.json").bufferedReader().use { it.readText() })
             val npcSet = mutableSetOf<String>()
-            val npcArr = root.optJSONArray("npcs")
-            if (npcArr != null) {
-                for (i in 0 until npcArr.length()) npcSet.add(npcArr.optString(i))
-            }
+            root.optJSONArray("npcs")?.let { arr -> for (i in 0 until arr.length()) npcSet.add(arr.optString(i)) }
             allNpcs = npcSet
 
-            val areaList = mutableListOf<AreaData>()
-            val actsArr = root.optJSONArray("acts")
-            if (actsArr != null) {
-                for (a in 0 until actsArr.length()) {
-                    val areasArr = actsArr.optJSONObject(a)?.optJSONArray("areas") ?: continue
-                    for (i in 0 until areasArr.length()) {
-                        val obj = areasArr.optJSONObject(i) ?: continue
-                        val localNpcs = mutableListOf<String>()
-                        val lNpcArr = obj.optJSONArray("npcs")
-                        if (lNpcArr != null) {
-                            for (n in 0 until lNpcArr.length()) localNpcs.add(lNpcArr.optString(n))
-                        }
-                        val monsters = mutableListOf<MonsterEntry>()
-                        val mArr = obj.optJSONArray("monsters")
-                        if (mArr != null) {
-                            for (m in 0 until mArr.length()) {
-                                val mObj = mArr.optJSONObject(m) ?: continue
-                                val mName = mObj.optString("name", "")
-                                if (mName.isNotBlank()) {
-                                    monsters.add(MonsterEntry(mName, mObj.optString("note", "")))
-                                }
-                            }
-                        }
-                        val id = obj.optString("id", "")
-                        val name = obj.optString("name", "")
-                        if (id.isNotBlank() && name.isNotBlank()) {
-                            areaList.add(AreaData(id, name, localNpcs, monsters))
+            val list = mutableListOf<AreaData>()
+            val acts = root.optJSONArray("acts")
+            if (acts != null) for (a in 0 until acts.length()) {
+                val arr = acts.optJSONObject(a)?.optJSONArray("areas") ?: continue
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val npcs = mutableListOf<String>()
+                    o.optJSONArray("npcs")?.let { l -> for (n in 0 until l.length()) npcs.add(l.optString(n)) }
+                    val mons = mutableListOf<MonsterEntry>()
+                    o.optJSONArray("monsters")?.let { m ->
+                        for (j in 0 until m.length()) {
+                            val mo = m.optJSONObject(j) ?: continue
+                            val mn = mo.optString("name", "")
+                            if (mn.isNotBlank()) mons.add(MonsterEntry(mn, mo.optString("note", "")))
                         }
                     }
+                    val id = o.optString("id", ""); val name = o.optString("name", "")
+                    if (id.isNotBlank() && name.isNotBlank()) list.add(AreaData(id, name, npcs, mons))
                 }
             }
-            areas = areaList
-        } catch (_: Exception) {
-            areas = emptyList()
-        }
+            areas = list
+        } catch (_: Exception) { areas = emptyList() }
     }
 }
 
 object AppState {
-    const val PREFS_NAME = "d2_helper_prefs_v3"
+    const val PREFS_NAME = "d2_helper_prefs_v31"
 
     @Volatile var isRunning = false
+    @Volatile var captureActive = false
     @Volatile var currentAreaId = "blood_moor"
     @Volatile var lastDetectedText = ""
     @Volatile var lastStatus = "พร้อมใช้งาน"
+    @Volatile var debugLine = "รอภาพหน้าจอ..."
     @Volatile var lastHpPercent = 100
     @Volatile var enemyBarVisible = false
-    @Volatile var goldLabelVisible = false
+
+    @Volatile var wallScores = IntArray(8)
+    @Volatile var bestOpenDir = 0
+    @Volatile var lootTriggerReason = ""
+    @Volatile var lastLootTriggerMs = 0L
 
     @Volatile var hpThreshold = 60
     @Volatile var potionCooldownMs = 1500L
     @Volatile var autoMapOcrEnabled = true
-    @Volatile var lootItems = true
+    @Volatile var walkDir = 0 // 0=อัตโนมัติ(หลบกำแพง), 1=ขวา, 2=ลง, 3=ซ้าย, 4=ขึ้น
+
+    // ฟิลเตอร์เก็บของละเอียด
     @Volatile var lootGold = true
-    @Volatile var walkDir = 0 // 0=วน 8 ทิศ, 1=ขวา, 2=ลง, 3=ซ้าย, 4=ขึ้น
+    @Volatile var lootPotions = true
+    @Volatile var lootItems = true
+    @Volatile var lootMagicBlue = false
+    @Volatile var lootRareYellow = true
+    @Volatile var lootUniqueGold = true
+    @Volatile var lootSetGreen = true
 
     fun loadPrefs(context: Context) {
         val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        currentAreaId = p.getString("currentAreaId", "blood_moor") ?: "blood_moor"
-        hpThreshold = p.getInt("hpThreshold", 60).coerceIn(10, 95)
-        autoMapOcrEnabled = p.getBoolean("autoMapOcrEnabled", true)
-        lootItems = p.getBoolean("lootItems", true)
-        lootGold = p.getBoolean("lootGold", true)
+        currentAreaId = p.getString("area", "blood_moor") ?: "blood_moor"
+        hpThreshold = p.getInt("hp", 60).coerceIn(10, 95)
+        autoMapOcrEnabled = p.getBoolean("autoMap", true)
         walkDir = p.getInt("walkDir", 0).coerceIn(0, 4)
+        lootGold = p.getBoolean("lGold", true)
+        lootPotions = p.getBoolean("lPot", true)
+        lootItems = p.getBoolean("lItem", true)
+        lootMagicBlue = p.getBoolean("lBlue", false)
+        lootRareYellow = p.getBoolean("lYel", true)
+        lootUniqueGold = p.getBoolean("lUniq", true)
+        lootSetGreen = p.getBoolean("lSet", true)
     }
 
     fun savePrefs(context: Context) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-            .putString("currentAreaId", currentAreaId)
-            .putInt("hpThreshold", hpThreshold)
-            .putBoolean("autoMapOcrEnabled", autoMapOcrEnabled)
-            .putBoolean("lootItems", lootItems)
-            .putBoolean("lootGold", lootGold)
-            .putInt("walkDir", walkDir)
-            .apply()
+            .putString("area", currentAreaId).putInt("hp", hpThreshold)
+            .putBoolean("autoMap", autoMapOcrEnabled).putInt("walkDir", walkDir)
+            .putBoolean("lGold", lootGold).putBoolean("lPot", lootPotions).putBoolean("lItem", lootItems)
+            .putBoolean("lBlue", lootMagicBlue).putBoolean("lYel", lootRareYellow)
+            .putBoolean("lUniq", lootUniqueGold).putBoolean("lSet", lootSetGreen).apply()
     }
 
     fun getSelectedMonsters(context: Context, areaId: String): MutableSet<String> {
         val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val key = "area_sel_$areaId"
-        if (!p.contains(key)) {
-            val area = MonsterDatabase.areas.find { it.id == areaId }
-            return area?.monsters?.map { it.name }?.toMutableSet() ?: mutableSetOf()
-        }
+        val key = "sel_$areaId"
+        if (!p.contains(key)) return MonsterDatabase.areas.find { it.id == areaId }?.monsters?.map { it.name }?.toMutableSet() ?: mutableSetOf()
         return (p.getStringSet(key, emptySet()) ?: emptySet()).toMutableSet()
     }
 
     fun saveSelectedMonsters(context: Context, areaId: String, selected: Set<String>) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-            .putStringSet("area_sel_$areaId", selected)
-            .apply()
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putStringSet("sel_$areaId", selected).apply()
     }
 }
