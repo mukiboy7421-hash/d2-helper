@@ -78,6 +78,9 @@ class HelperAccessibilityService : AccessibilityService() {
     private var walkSteps = 0
     private var stuckCount = 0
     private var walking = false
+    private var lootReadyMs = 0L
+    private var lootTries = 0
+    private var lootBlockedUntil = 0L
 
     private val autoLoop = object : Runnable {
         override fun run() {
@@ -118,12 +121,20 @@ class HelperAccessibilityService : AccessibilityService() {
                     }
                 }
 
-                if (now - AppState.lastLootTriggerMs < 1800L && now - lastPickupMs > 2500L) {
+                // เก็บของ: แตะที่ป้ายชื่อโดยตรง (ไม่ทำตอนเปิดเมนูบอทอยู่)
+                val menuOpen = panelView?.visibility == View.VISIBLE
+                if (!menuOpen && now >= lootBlockedUntil && now - AppState.lastLootTriggerMs < 1500L) {
                     walking = false
-                    lastPickupMs = now
-                    tapNormalized(PICKUP_BTN_X, PICKUP_BTN_Y, 90L)
+                    if (LabelFinder.seenMs < lootReadyMs) {
+                        handler.postDelayed(this, 150L) // รอภาพใหม่หลังตัวละครหยุด
+                        return
+                    }
                     setStatus("เก็บ: ${AppState.lootTriggerReason}")
-                    handler.postDelayed(this, 400L)
+                    tapNormalized(LabelFinder.x, LabelFinder.y, 60L)
+                    lootReadyMs = now + 900L
+                    lootTries++
+                    if (lootTries >= 5) { lootTries = 0; lootBlockedUntil = now + 8000L }
+                    handler.postDelayed(this, 900L)
                     return
                 }
 
@@ -153,6 +164,8 @@ class HelperAccessibilityService : AccessibilityService() {
                 setStatus("HP $hp% • ${patrolLabels[d]} (ขยับ ${"%.1f".format(motion)})")
                 Vision.resetMotion()
                 walking = true
+                lootTries = 0
+                lootReadyMs = now + 600L
                 longWalk(jx, jy, jx + dx * r, jy + dy * r, 950L)
                 handler.postDelayed(this, 1000L)
             } catch (_: Exception) {

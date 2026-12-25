@@ -31,6 +31,7 @@ class ThaiOcrEngine(private val context: Context) {
                 val api = TessBaseAPI()
                 val ok = api.init(baseDir.absolutePath, "tha+eng")
                 if (ok) {
+                    api.setPageSegMode(TessBaseAPI.PageSegMode.PSM_SINGLE_LINE)
                     tess = api
                     ready = true
                     onReady(true, "OCR ไทย+อังกฤษ พร้อมใช้")
@@ -74,6 +75,41 @@ class ThaiOcrEngine(private val context: Context) {
                 onResult("")
             } finally {
                 try { if (!crop.isRecycled) crop.recycle() } catch (_: Exception) {}
+                busy = false
+            }
+        }
+    }
+
+    val isIdle: Boolean get() = ready && !busy
+
+    // อ่านป้ายชื่อทีละป้าย: ขยาย 3 เท่า และกลับเป็นตัวดำพื้นขาวให้อ่านง่าย
+    fun recognizeLabelsAsync(crops: List<Bitmap>, onResult: (List<String>) -> Unit) {
+        if (!isIdle) return
+        busy = true
+        executor.execute {
+            try {
+                val api = tess ?: return@execute
+                val texts = crops.map { crop ->
+                    val big = Bitmap.createScaledBitmap(crop, crop.width * 3, crop.height * 3, true)
+                        .copy(Bitmap.Config.ARGB_8888, true)
+                    val px = IntArray(big.width * big.height)
+                    big.getPixels(px, 0, big.width, 0, 0, big.width, big.height)
+                    for (i in px.indices) {
+                        val p = px[i]
+                        val v = 255 - (((p shr 16) and 255) + ((p shr 8) and 255) + (p and 255)) / 3
+                        px[i] = (255 shl 24) or (v shl 16) or (v shl 8) or v
+                    }
+                    big.setPixels(px, 0, big.width, 0, 0, big.width, big.height)
+                    api.setImage(big)
+                    val text = api.getUTF8Text()?.trim() ?: ""
+                    api.clear()
+                    big.recycle()
+                    text
+                }
+                onResult(texts)
+            } catch (_: Exception) {
+            } finally {
+                crops.forEach { if (!it.isRecycled) it.recycle() }
                 busy = false
             }
         }

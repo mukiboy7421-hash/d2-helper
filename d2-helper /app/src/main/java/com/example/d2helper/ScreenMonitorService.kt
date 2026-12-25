@@ -167,24 +167,48 @@ class ScreenMonitorService : Service() {
             lastMapSummary = mapRes.blockedSummary
 
             val now = System.currentTimeMillis()
-            if (now - lastOcrMs >= 1100L) {
+            if (now - lastOcrMs >= 600L && thaiOcr.isIdle) {
                 lastOcrMs = now
-                thaiOcr.recognizeRoiAsync(bmp, 0.20f, 0.20f, 0.80f, 0.76f) { text ->
-                    AppState.lastDetectedText = text
-                    val clean = text.replace("\n", " ").take(26)
-                    AppState.debugLine = "CAP:ON | OCR: ${if (clean.isBlank()) "-" else clean} | $lastMapSummary"
-
-                    val textLoot = LootFilter.checkText(text, AppState.lootGold, AppState.lootPotions, AppState.lootItems)
-                    if (textLoot.shouldPickup) {
-                        AppState.lootTriggerReason = textLoot.reason
-                        AppState.lastLootTriggerMs = System.currentTimeMillis()
-                    }
-                }
+                scanLoot(bmp, w, h, now)
             }
         } catch (_: Exception) {
         } finally {
             try { image.close() } catch (_: Exception) {}
             try { if (bmp != null && !bmp.isRecycled) bmp.recycle() } catch (_: Exception) {}
+        }
+    }
+
+    private fun scanLoot(bmp: Bitmap, w: Int, h: Int, frameMs: Long) {
+        val labels = LabelFinder.find(bmp, w, h).take(5)
+        if (labels.isEmpty()) return
+        val crops = labels.map {
+            val left = (it.left - 4).coerceAtLeast(0)
+            val top = (it.top - 4).coerceAtLeast(0)
+            val cw = (it.width + 8).coerceAtMost(w - left)
+            val ch = (it.height + 8).coerceAtMost(h - top)
+            val sub = Bitmap.createBitmap(bmp, left, top, cw, ch)
+            sub.copy(Bitmap.Config.ARGB_8888, false)
+        }
+        thaiOcr.recognizeLabelsAsync(crops) { texts ->
+            for ((label, text) in labels.zip(texts)) {
+                val t = text.replace(" ", "")
+                val byText = LootFilter.checkText(t, AppState.lootGold, AppState.lootPotions, AppState.lootItems)
+                val reason = when {
+                    byText.shouldPickup -> byText.reason
+                    label.color == 1 && AppState.lootMagicBlue -> "ของฟ้า"
+                    label.color == 2 && AppState.lootRareYellow -> "ของเหลือง"
+                    label.color == 3 && AppState.lootUniqueGold -> "ของทอง(Unique)"
+                    label.color == 4 && AppState.lootSetGreen -> "ของเขียว(Set)"
+                    else -> null
+                } ?: continue
+                LabelFinder.x = (label.left + label.width / 2f) / w
+                LabelFinder.y = (label.top + label.height / 2f) / h
+                LabelFinder.seenMs = frameMs
+                AppState.lootTriggerReason = "$reason ${t.take(12)}"
+                AppState.lastLootTriggerMs = System.currentTimeMillis()
+                break
+            }
+            AppState.debugLine = "CAP:ON | ป้าย: ${texts.joinToString(",").take(30)} | $lastMapSummary"
         }
     }
 
