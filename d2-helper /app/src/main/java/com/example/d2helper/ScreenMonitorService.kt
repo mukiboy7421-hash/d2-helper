@@ -18,7 +18,6 @@ import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
-import android.os.Looper
 
 class ScreenMonitorService : Service() {
 
@@ -30,13 +29,16 @@ class ScreenMonitorService : Service() {
         private const val HP_ORB_Y = 0.89f
     }
 
-    private val handler = Handler(Looper.getMainLooper())
+    // วิเคราะห์ภาพบน thread แยก ไม่ให้ไปหน่วงการเดิน/ตี
+    private val worker = android.os.HandlerThread("d2-capture").apply { start() }
+    private val handler = Handler(worker.looper)
     private lateinit var thaiOcr: ThaiOcrEngine
     private var mediaProjection: MediaProjection? = null
     private var mpCallback: MediaProjection.Callback? = null
     private var imageReader: ImageReader? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var lastOcrMs = 0L
+    private var bagFullUntilMs = 0L
     private var lastMapSummary = "-"
 
     private val captureLoop = object : Runnable {
@@ -45,7 +47,7 @@ class ScreenMonitorService : Service() {
                 matchScreenSize()
                 grabAndAnalyze()
             }
-            handler.postDelayed(this, 300L)
+            handler.postDelayed(this, 200L)
         }
     }
 
@@ -71,9 +73,11 @@ class ScreenMonitorService : Service() {
         val code = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
         @Suppress("DEPRECATION") val data = intent?.getParcelableExtra<Intent>(EXTRA_DATA)
         if (code == android.app.Activity.RESULT_OK && data != null) {
-            setupProjection(code, data)
             handler.removeCallbacks(captureLoop)
-            handler.post(captureLoop)
+            handler.post {
+                setupProjection(code, data)
+                handler.post(captureLoop)
+            }
         } else {
             AppState.debugLine = "CAP:OFF | ไม่ได้รับสิทธิ์แชร์หน้าจอ (code=$code)"
         }
@@ -179,6 +183,9 @@ class ScreenMonitorService : Service() {
     }
 
     private fun scanLoot(bmp: Bitmap, w: Int, h: Int, frameMs: Long) {
+        if (LabelFinder.bagFullShown(bmp, w, h)) bagFullUntilMs = frameMs + 60_000L
+        val bagFull = frameMs < bagFullUntilMs
+        if (bagFull) AppState.debugLine = "CAP:ON | กระเป๋าเต็ม เก็บเฉพาะทอง"
         val labels = LabelFinder.find(bmp, w, h).take(5)
         if (labels.isEmpty()) return
         val crops = labels.map {
@@ -201,6 +208,7 @@ class ScreenMonitorService : Service() {
                     label.color == 4 && AppState.lootSetGreen -> "ของเขียว(Set)"
                     else -> null
                 } ?: continue
+                if (bagFull && !t.contains("ทอง")) continue
                 LabelFinder.x = (label.left + label.width / 2f) / w
                 LabelFinder.y = (label.top + label.height / 2f) / h
                 LabelFinder.seenMs = frameMs
@@ -208,7 +216,7 @@ class ScreenMonitorService : Service() {
                 AppState.lastLootTriggerMs = System.currentTimeMillis()
                 break
             }
-            AppState.debugLine = "CAP:ON | ป้าย: ${texts.joinToString(",").take(30)} | $lastMapSummary"
+            AppState.debugLine = "CAP:ON | ${if (bagFull) "กระเป๋าเต็ม " else ""}ป้าย: ${texts.joinToString(",").take(30)} | $lastMapSummary"
         }
     }
 
@@ -268,7 +276,10 @@ class ScreenMonitorService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         handler.removeCallbacksAndMessages(null)
-        releaseProjection()
+        handler.post {
+            releaseProjection()
+            worker.quitSafely()
+        }
         thaiOcr.release()
     }
 }

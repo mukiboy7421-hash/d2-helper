@@ -75,7 +75,6 @@ class HelperAccessibilityService : AccessibilityService() {
         "← ซ้าย", "↖ ซ้ายบน", "↑ บน", "↗ ขวาบน"
     )
 
-    private var walkSteps = 0
     private var stuckCount = 0
     private var walking = false
     private var lootReadyMs = 0L
@@ -107,7 +106,7 @@ class HelperAccessibilityService : AccessibilityService() {
 
                 if (AppState.enemyFound) {
                     walking = false
-                    if (AppState.enemyDist <= 0.25f) {
+                    if (AppState.enemyDist <= 0.45f) {
                         setStatus("HP $hp% • ตีมอน")
                         tapNormalized(ATTACK_BTN_X, ATTACK_BTN_Y, 60L)
                         handler.postDelayed(this, 280L)
@@ -149,12 +148,12 @@ class HelperAccessibilityService : AccessibilityService() {
                     stuckCount = if (motion < 2.5f) stuckCount + 1 else 0
                 }
 
-                // แตะตีเป็นระยะ เผื่อมอนเลือดเต็มยังไม่ขึ้นหลอด
-                walkSteps++
-                if (walkSteps % 4 == 0) {
+                // มอนเลือดเต็มไม่มีหลอดให้เห็น จึงกดตีหลังเดินทุกก้าว ให้เกมเล็งมอนใกล้ตัวเอง
+                if (walking) {
                     walking = false
+                    setStatus("HP $hp% • ลองตีหามอน")
                     tapNormalized(ATTACK_BTN_X, ATTACK_BTN_Y, 60L)
-                    handler.postDelayed(this, 500L)
+                    handler.postDelayed(this, 450L)
                     return
                 }
 
@@ -166,8 +165,8 @@ class HelperAccessibilityService : AccessibilityService() {
                 walking = true
                 lootTries = 0
                 lootReadyMs = now + 600L
-                longWalk(jx, jy, jx + dx * r, jy + dy * r, 950L)
-                handler.postDelayed(this, 1000L)
+                longWalk(jx, jy, jx + dx * r, jy + dy * r, 600L)
+                handler.postDelayed(this, 620L)
             } catch (_: Exception) {
                 busy = false
                 handler.postDelayed(this, 400L)
@@ -181,7 +180,7 @@ class HelperAccessibilityService : AccessibilityService() {
             return when (AppState.walkDir) { 1 -> 0; 2 -> 2; 3 -> 4; else -> 6 }
         }
         val cur = dirIdx % 8
-        if (stuckCount < 2) return cur
+        if (stuckCount < 3) return cur
         stuckCount = 0
         val walls = AppState.wallScores
         val options = listOf(2, 3, 5, 6).map { (cur + it) % 8 }.shuffled()

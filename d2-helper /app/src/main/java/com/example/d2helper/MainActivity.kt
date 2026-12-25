@@ -4,12 +4,15 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.content.res.ColorStateList
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -20,6 +23,15 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 
 class MainActivity : AppCompatActivity() {
+
+    private companion object {
+        const val BG = "#0B0C10"
+        const val CARD = "#171920"
+        const val LINE = "#2C2F3A"
+        const val GOLD = "#D4A24C"
+        const val WHITE = "#ECECEC"
+        const val GRAY = "#8B8F9C"
+    }
 
     private var statusView: TextView? = null
 
@@ -47,89 +59,121 @@ class MainActivity : AppCompatActivity() {
         MonsterDatabase.load(this)
         AppState.loadPrefs(this)
 
-        val scroll = ScrollView(this)
+        supportActionBar?.hide()
+        window.statusBarColor = Color.parseColor(BG)
+        window.navigationBarColor = Color.parseColor(BG)
+
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(Color.parseColor(BG))
+            isFillViewport = true
+        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(40, 48, 40, 48)
+            setPadding(dp(18), dp(24), dp(18), dp(24))
         }
         scroll.addView(root)
 
-        root.addView(TextView(this).apply {
-            text = "D2 Helper v3.0"
-            textSize = 22f
-            setTextColor(Color.parseColor("#1E293B"))
-        })
+        root.addView(label("D2 HELPER", 30f, GOLD, true).apply { gravity = Gravity.CENTER; letterSpacing = 0.15f })
+        root.addView(label("ผู้ช่วยเดินตีมอน • Diablo x TH", 13f, GRAY, false).apply { gravity = Gravity.CENTER })
 
-        val statusTv = TextView(this).apply {
-            textSize = 14f
-            setPadding(0, 12, 0, 20)
-        }
+        val statusCard = card()
+        val statusTv = label("", 14f, WHITE, false).apply { setLineSpacing(dp(4).toFloat(), 1f) }
         statusView = statusTv
-        root.addView(statusTv)
+        statusCard.addView(statusTv)
+        root.addView(statusCard)
 
-        root.addView(TextView(this).apply { text = "ปั้มเลือดเมื่อ HP ต่ำกว่า (%):" })
+        val settings = card()
+        settings.addView(label("ปั้มเลือดเมื่อ HP ต่ำกว่า (%)", 13f, GRAY, false))
         val hpInput = EditText(this).apply {
             setText(AppState.hpThreshold.toString())
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setTextColor(Color.parseColor(WHITE))
+            textSize = 22f
+            backgroundTintList = ColorStateList.valueOf(Color.parseColor(GOLD))
         }
-        root.addView(hpInput)
-
+        settings.addView(hpInput)
         val cbMap = CheckBox(this).apply {
             text = "เปลี่ยนชื่อแมพอัตโนมัติ (OCR)"
             isChecked = AppState.autoMapOcrEnabled
+            setTextColor(Color.parseColor(WHITE))
+            buttonTintList = ColorStateList.valueOf(Color.parseColor(GOLD))
         }
-        root.addView(cbMap)
+        settings.addView(cbMap)
+        root.addView(settings)
 
-        root.addView(Button(this).apply {
-            text = "1. เปิดสิทธิ์แสดงทับแอปอื่น (Overlay)"
-            setOnClickListener {
-                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-            }
+        root.addView(actionButton("1  เปิดสิทธิ์แสดงทับแอปอื่น", CARD, WHITE) {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         })
-
-        root.addView(Button(this).apply {
-            text = "2. เปิดสิทธิ์การเข้าถึง (Accessibility)"
-            setOnClickListener {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            }
+        root.addView(actionButton("2  เปิดสิทธิ์การเข้าถึง", CARD, WHITE) {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         })
-
-        root.addView(Button(this).apply {
-            text = "3. เริ่มทำงานเต็มระบบ (จับภาพ + แถบลอย)"
-            setOnClickListener {
-                saveInputs(hpInput, cbMap)
-                if (!checkPermissions()) return@setOnClickListener
+        root.addView(actionButton("3  เริ่มทำงานเต็มระบบ", GOLD, BG) {
+            saveInputs(hpInput, cbMap)
+            if (checkPermissions()) {
                 try {
                     val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                     captureLauncher.launch(mgr.createScreenCaptureIntent())
                 } catch (e: Exception) {
-                    Toast.makeText(this@MainActivity, "เปิดตัวจับภาพไม่ได้: ${e.message}", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "เปิดตัวจับภาพไม่ได้: ${e.message}", Toast.LENGTH_LONG).show()
                 }
             }
         })
-
-        root.addView(Button(this).apply {
-            text = "▶ เปิดแถบลอยทันที (ทดสอบเดินตีเลย)"
-            setOnClickListener {
-                saveInputs(hpInput, cbMap)
-                if (!checkPermissions()) return@setOnClickListener
-                startOverlaySafe()
-            }
+        root.addView(actionButton("เปิดแถบลอยอย่างเดียว (ไม่จับภาพ)", BG, GRAY) {
+            saveInputs(hpInput, cbMap)
+            if (checkPermissions()) startOverlaySafe()
         })
-
-        root.addView(Button(this).apply {
-            text = "หยุดทำงานและปิดแถบลอย"
-            setOnClickListener {
-                AppState.isRunning = false
-                HelperAccessibilityService.instance?.hideOverlay()
-                try { stopService(Intent(this@MainActivity, ScreenMonitorService::class.java)) } catch (_: Exception) {}
-                refreshStatus()
-            }
+        root.addView(actionButton("■  หยุดทำงานและปิดแถบลอย", "#5C1A1A", WHITE) {
+            AppState.isRunning = false
+            HelperAccessibilityService.instance?.hideOverlay()
+            try { stopService(Intent(this, ScreenMonitorService::class.java)) } catch (_: Exception) {}
+            refreshStatus()
         })
 
         setContentView(scroll)
         refreshStatus()
     }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun rounded(color: String, stroke: String) = GradientDrawable().apply {
+        cornerRadius = dp(14).toFloat()
+        setColor(Color.parseColor(color))
+        setStroke(dp(1), Color.parseColor(stroke))
+    }
+
+    private fun label(value: String, size: Float, color: String, bold: Boolean) = TextView(this).apply {
+        text = value
+        textSize = size
+        setTextColor(Color.parseColor(color))
+        if (bold) typeface = Typeface.DEFAULT_BOLD
+    }
+
+    private fun spaced() = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+    ).apply { topMargin = dp(14) }
+
+    private fun card() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = rounded(CARD, LINE)
+        setPadding(dp(16), dp(14), dp(16), dp(14))
+        layoutParams = spaced()
+    }
+
+    private fun actionButton(value: String, color: String, textColor: String, action: () -> Unit) =
+        label(value, 16f, textColor, true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(color, if (color == GOLD) GOLD else LINE)
+            setPadding(dp(12), dp(16), dp(12), dp(16))
+            layoutParams = spaced()
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                alpha = 0.6f
+                postDelayed({ alpha = 1f }, 120L)
+                action()
+            }
+        }
 
     override fun onResume() {
         super.onResume()
@@ -167,6 +211,6 @@ class MainActivity : AppCompatActivity() {
     private fun refreshStatus() {
         val ov = if (Settings.canDrawOverlays(this)) "✅" else "❌"
         val ac = if (HelperAccessibilityService.instance != null) "✅" else "❌"
-        statusView?.text = "เวอร์ชัน: v3.0\nสิทธิ์ Overlay: $ov   |   สิทธิ์ Accessibility: $ac"
+        statusView?.text = "สิทธิ์ Overlay   $ov\nสิทธิ์ Accessibility   $ac\nเวอร์ชัน v3.0"
     }
 }

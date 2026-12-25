@@ -97,7 +97,7 @@ object Vision {
             AppState.enemyDirX = bestDx / len
             AppState.enemyDirY = bestDy / len
             AppState.enemyDist = best / h
-            if (seenFrames >= 2) AppState.enemyFound = true
+            if (seenFrames >= 1) AppState.enemyFound = true
         } else if (now - lastSeenMs > 700L) {
             seenFrames = 0
             AppState.enemyFound = false

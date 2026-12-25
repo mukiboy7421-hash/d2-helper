@@ -26,6 +26,23 @@ object LabelFinder {
         }
     }
 
+    // ข้อความสีแดง "กระเป๋าไม่มีที่ว่างพอ" ด้านซ้ายเหนือลูกแก้วเลือด
+    fun bagFullShown(bmp: Bitmap, w: Int, h: Int): Boolean {
+        val x0 = (w * 0.20f).toInt()
+        val y0 = (h * 0.66f).toInt()
+        val rw = (w * 0.10f).toInt()
+        val rh = (h * 0.08f).toInt()
+        val px = IntArray(rw * rh)
+        bmp.getPixels(px, 0, rw, x0, y0, rw, rh)
+        val red = px.count {
+            val r = (it shr 16) and 255
+            val g = (it shr 8) and 255
+            val b = it and 255
+            r > 160 && g in 50..120 && b in 50..125 && r - g > 70
+        }
+        return red > rw * rh * 0.012f && red < rw * rh * 0.40f
+    }
+
     // หาป้ายชื่อของ = กลุ่มตัวหนังสือสว่างบนพื้นมืด
     fun find(bmp: Bitmap, w: Int, h: Int): List<Label> {
         val full = IntArray(w * h)
@@ -34,10 +51,16 @@ object LabelFinder {
         val sh = h / 2
         val cls = IntArray(sw * sh) { -1 }
         val dark = BooleanArray(sw * sh)
+        val blue = BooleanArray(sw * sh)
         for (j in 0 until sh) for (i in 0 until sw) {
             val p = full[j * 2 * w + i * 2]
             val k = j * sw + i
-            dark[k] = maxOf((p shr 16) and 255, (p shr 8) and 255, p and 255) < 60
+            val pr = (p shr 16) and 255
+            val pg = (p shr 8) and 255
+            val pb = p and 255
+            // พื้นป้ายปกติเป็นสีมืด ป้ายที่กำลังจะเก็บเป็นสีน้ำเงิน
+            blue[k] = (pb in 80..180 && pr < 70 && pg < 110 && pb - pr > 50)
+            dark[k] = maxOf(pr, pg, pb) < 60 || blue[k]
             cls[k] = colorOf(p)
         }
         val rx = maxOf(3, (sw * 0.0043f).toInt())
@@ -77,16 +100,18 @@ object LabelFinder {
                 if (bh < sh * 0.016f || bh > sh * 0.038f || bw < sw * 0.014f || bw > sw * 0.15f) continue
                 var darkCount = 0
                 var textCount = 0
+                var blueCount = 0
                 for (yy in minY..maxY) for (xx in minX..maxX) {
                     if (dark[yy * sw + xx]) darkCount++
+                    if (blue[yy * sw + xx]) blueCount++
                     if (cls[yy * sw + xx] == c) textCount++
                 }
                 val area = (bw * bh).toFloat()
-                if (darkCount / area < 0.55f || textCount / area < 0.04f || textCount / area > 0.40f) continue
+                if (darkCount / area < (if (blueCount / area > 0.2f) 0.40f else 0.55f) || textCount / area < 0.04f || textCount / area > 0.40f) continue
                 val cx = (minX + maxX) / 2f / sw
                 val cy = (minY + maxY) / 2f / sh
                 if (cx < 0.20f && cy < 0.17f) continue                       // ปุ่มเมนู/แถบลอย
-                if (cx > 0.44f && cx < 0.56f && cy > 0.49f && cy < 0.58f) continue // ชื่อตัวละคร
+                if (cx > 0.44f && cx < 0.56f && cy > 0.51f && cy < 0.56f) continue // ชื่อตัวละคร
                 if (cx > 0.30f && cx < 0.70f && cy > 0.73f) continue          // ชื่อแมพ/แถบล่าง
                 if (cx > 0.76f && cy > 0.54f) continue                       // ปุ่มสกิลและไอคอนดินสอ
                 out.add(Label(minX * 2, minY * 2, bw * 2, bh * 2, c))
