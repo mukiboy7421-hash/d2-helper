@@ -36,8 +36,8 @@ class HelperAccessibilityService : AccessibilityService() {
         const val JOY_CENTER_Y = 0.82f
         const val ATTACK_BTN_X = 0.92f
         const val ATTACK_BTN_Y = 0.87f
-        const val POTION_BTN_X = 0.35f
-        const val POTION_BTN_Y = 0.92f
+        const val POTION_BTN_X = 0.41f // ขวดยาช่องแรก (0.35 คือปุ่มแต้มสเตตัส)
+        const val POTION_BTN_Y = 0.94f
         const val PICKUP_BTN_X = 0.965f
         const val PICKUP_BTN_Y = 0.34f
 
@@ -79,6 +79,7 @@ class HelperAccessibilityService : AccessibilityService() {
     private var walking = false
     private var lootReadyMs = 0L
     private var lootTries = 0
+    private var potionSlot = 0
     private var lastLootName = ""
     private var lootBlockedUntil = 0L
 
@@ -103,7 +104,9 @@ class HelperAccessibilityService : AccessibilityService() {
                 val hp = AppState.lastHpPercent
                 if (hp in 1 until AppState.hpThreshold && now - lastPotionMs >= AppState.potionCooldownMs) {
                     lastPotionMs = now
-                    tapNormalized(POTION_BTN_X, POTION_BTN_Y, 60L)
+                    // สลับกดขวดยา 4 ช่อง เผื่อช่องใดหมด
+                    tapNormalized(POTION_BTN_X + 0.06f * potionSlot, POTION_BTN_Y, 60L)
+                    potionSlot = (potionSlot + 1) % 4
                     setStatus("HP $hp% • ปั้มเลือด")
                     handler.postDelayed(this, 220L)
                     return

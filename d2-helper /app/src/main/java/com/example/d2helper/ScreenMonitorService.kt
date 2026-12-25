@@ -231,21 +231,22 @@ class ScreenMonitorService : Service() {
         }
     }
 
+    // หาระดับน้ำเลือดในลูกแก้ว: แถวบนสุดที่ยังเป็นสีแดง (ครึ่งล่างของลูกแก้วสีเข้ม)
     private fun estimateHp(bmp: Bitmap, w: Int, h: Int): Int {
-        val cx = (w * HP_ORB_X).toInt().coerceIn(2, (bmp.width - 3).coerceAtLeast(2))
-        val cy = (h * HP_ORB_Y).toInt().coerceIn(0, bmp.height - 1)
-        val hh = (h * 0.06f).toInt().coerceAtLeast(10)
-        var red = 0; var tot = 0; var y = (cy - hh).coerceAtLeast(0)
-        val endY = (cy + hh).coerceAtMost(bmp.height - 1)
-        while (y <= endY) {
-            for (dx in -2..2 step 2) {
-                val px = bmp.getPixel((cx + dx).coerceIn(0, bmp.width - 1), y)
-                if (Color.red(px) > 110 && Color.red(px) > Color.green(px) * 1.6 && Color.red(px) > Color.blue(px) * 1.6) red++
-                tot++
+        val top = (h * 0.845f).toInt()
+        val bottom = (h * 0.975f).toInt().coerceAtMost(bmp.height - 1)
+        val columns = floatArrayOf(0.262f, 0.270f, 0.285f)
+        var run = 0
+        for (y in top..bottom) {
+            var red = 0
+            for (fx in columns) {
+                val p = bmp.getPixel((w * fx).toInt(), y)
+                if (Color.red(p) > 55 && Color.red(p) > Color.green(p) * 2 && Color.red(p) > Color.blue(p) * 1.8f) red++
             }
-            y += 3
+            run = if (red >= 2) run + 1 else 0
+            if (run >= 3) return ((bottom - (y - 2)) * 100 / (bottom - top)).coerceIn(1, 100)
         }
-        return if (tot > 0) (red * 100 / tot).coerceIn(0, 100) else 100
+        return 0
     }
 
     // ปรับขนาดภาพจับตามจอจริง (กดเริ่มตอนจอตั้ง แต่เกมเป็นจอนอน)
