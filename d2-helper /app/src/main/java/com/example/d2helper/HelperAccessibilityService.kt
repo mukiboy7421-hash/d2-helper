@@ -80,6 +80,10 @@ class HelperAccessibilityService : AccessibilityService() {
     private var lootReadyMs = 0L
     private var lootTries = 0
     private var potionSlot = 0
+    private var mapBefore = BooleanArray(0)
+    private var escaping = false
+    private var escapes = 0
+    private var lastStuckMs = 0L
     private var lastLootName = ""
     private var lootBlockedUntil = 0L
 
@@ -135,7 +139,7 @@ class HelperAccessibilityService : AccessibilityService() {
 
                 // เก็บของ: แตะที่ป้ายชื่อโดยตรง (ไม่ทำตอนเปิดเมนูบอทอยู่)
                 val menuOpen = panelView?.visibility == View.VISIBLE
-                if (!menuOpen && now >= lootBlockedUntil && AppState.lootMode != 2 && now - AppState.lastLootTriggerMs < 2500L) {
+                if (!menuOpen && now >= lootBlockedUntil && (AppState.lootGold || AppState.lootGear || AppState.lootPotions) && now - AppState.lastLootTriggerMs < 6000L) {
                     walking = false
                     if (LabelFinder.seenMs < lootReadyMs) {
                         handler.postDelayed(this, 150L) // รอภาพใหม่หลังตัวละครหยุด
@@ -144,6 +148,7 @@ class HelperAccessibilityService : AccessibilityService() {
                     setStatus("เก็บ: ${AppState.lootTriggerReason}")
                     tapNormalized(LabelFinder.x, LabelFinder.y, 60L)
                     lootReadyMs = now + 900L
+                    AppState.lastLootTriggerMs = 0L // รอเจอใหม่จากภาพถัดไป
                     if (lastLootName != AppState.lootTriggerReason) { lastLootName = AppState.lootTriggerReason; lootTries = 0 }
                     lootTries++
                     if (lootTries >= 6) { lootTries = 0; lootBlockedUntil = now + 8000L }
@@ -159,7 +164,9 @@ class HelperAccessibilityService : AccessibilityService() {
 
                 val motion = Vision.averageMotion()
                 if (walking && motion >= 0f) {
-                    stuckCount = if (motion < 2.5f) stuckCount + 1 else 0
+                    // ดูมินิแมพก่อน (แม่นกว่า) ถ้าไม่มีกำแพงให้ดูค่อยใช้การขยับของภาพ
+                    val same = Vision.mapUnchanged(mapBefore, Vision.mapSignature)
+                    stuckCount = if (same ?: (motion < 2.5f)) stuckCount + 1 else 0
                 }
 
                 // มอนเลือดเต็มไม่มีหลอดให้เห็น จึงกดตีหลังเดินทุกก้าว ให้เกมเล็งมอนใกล้ตัวเอง
@@ -177,10 +184,12 @@ class HelperAccessibilityService : AccessibilityService() {
                 setStatus("HP $hp% • ${patrolLabels[d]} (ขยับ ${"%.1f".format(motion)})")
                 Vision.resetMotion()
                 walking = true
-                lootTries = 0
-                lootReadyMs = now + 600L
-                longWalk(jx, jy, jx + dx * r, jy + dy * r, 600L)
-                handler.postDelayed(this, 620L)
+                val walkMs = if (escaping) 1200L else 600L
+                escaping = false
+                mapBefore = Vision.mapSignature
+                lootReadyMs = now + walkMs
+                longWalk(jx, jy, jx + dx * r, jy + dy * r, walkMs)
+                handler.postDelayed(this, walkMs + 20L)
             } catch (_: Exception) {
                 busy = false
                 handler.postDelayed(this, 400L)
@@ -194,11 +203,14 @@ class HelperAccessibilityService : AccessibilityService() {
             return when (AppState.walkDir) { 1 -> 0; 2 -> 2; 3 -> 4; else -> 6 }
         }
         val cur = dirIdx % 8
-        if (stuckCount < 3) return cur
+        if (stuckCount < 2) return cur
         stuckCount = 0
-        val walls = AppState.wallScores
-        val options = listOf(2, 3, 5, 6).map { (cur + it) % 8 }.shuffled()
-        return options.minByOrNull { walls.getOrElse(it) { 0 } } ?: ((cur + 4) % 8)
+        // ติด: ถอยเฉียง ถ้าติดซ้ำในเวลาสั้น ๆ ให้สลับข้างและหมุนมากขึ้น ไม่วนซ้ำทางเดิม
+        escapes = if (now - lastStuckMs < 8000L) escapes + 1 else 0
+        lastStuckMs = now
+        escaping = true
+        val turn = intArrayOf(3, 6, 4, 1, 5, 2)[escapes % 6]
+        return (cur + turn) % 8
     }
 
     override fun onServiceConnected() {
@@ -345,24 +357,27 @@ class HelperAccessibilityService : AccessibilityService() {
                     layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
                     setOnClickListener { AppState.isRunning = false; hideOverlay() }
                 }
-                // ปุ่มเก็บของบนแถบลอย กดสลับ: ทอง → ตามติ๊ก → ปิด
-                val btnLoot = TextView(ctx).apply {
+                // ปุ่มเก็บของแยก 3 ปุ่มบนแถบลอย (สีทอง = เปิด, สีเทา = ปิด)
+                fun toggle(name: String, get: () -> Boolean, set: (Boolean) -> Unit) = TextView(ctx).apply {
                     textSize = 11f; typeface = Typeface.DEFAULT_BOLD
                     setTextColor(Color.WHITE); gravity = Gravity.CENTER
-                    layoutParams = LinearLayout.LayoutParams(dp(58), dp(34)).apply { rightMargin = dp(6) }
+                    layoutParams = LinearLayout.LayoutParams(dp(44), dp(34)).apply { rightMargin = dp(5) }
+                    fun show() {
+                        text = if (get()) "✓$name" else name
+                        background = pill(if (get()) "#8D6E1F" else "#3A3F47", 10)
+                    }
+                    show()
+                    setOnClickListener {
+                        set(!get())
+                        AppState.lastLootTriggerMs = 0L
+                        AppState.savePrefs(this@HelperAccessibilityService)
+                        show()
+                    }
                 }
-                fun showLootMode() {
-                    btnLoot.text = when (AppState.lootMode) { 0 -> "☑ ทอง"; 1 -> "☑ ตามติ๊ก"; else -> "☐ เก็บ" }
-                    btnLoot.background = pill(if (AppState.lootMode == 2) "#455A64" else "#8D6E1F", 10)
-                }
-                showLootMode()
-                btnLoot.setOnClickListener {
-                    AppState.lootMode = (AppState.lootMode + 1) % 3
-                    AppState.lastLootTriggerMs = 0L
-                    AppState.savePrefs(this@HelperAccessibilityService)
-                    showLootMode()
-                }
-                bar.addView(btnStart); bar.addView(ver); bar.addView(btnLoot); bar.addView(btnMenu); bar.addView(btnClose)
+                val btnGold = toggle("เงิน", { AppState.lootGold }, { AppState.lootGold = it })
+                val btnGear = toggle("ของ", { AppState.lootGear }, { AppState.lootGear = it })
+                val btnPot = toggle("ยา", { AppState.lootPotions }, { AppState.lootPotions = it })
+                bar.addView(btnStart); bar.addView(ver); bar.addView(btnGold); bar.addView(btnGear); bar.addView(btnPot); bar.addView(btnMenu); bar.addView(btnClose)
 
                 val panel = LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL
@@ -386,10 +401,8 @@ class HelperAccessibilityService : AccessibilityService() {
                 }
                 debugText = dbg; panel.addView(dbg)
 
-                panel.addView(sec(ctx, "เก็บของตามคำ & สีป้าย"))
+                panel.addView(sec(ctx, "ปุ่ม \"ของ\" จะเก็บสีเหล่านี้"))
                 val r1 = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-                r1.addView(lootCb(ctx, "ทอง", AppState.lootGold) { AppState.lootGold = it })
-                r1.addView(lootCb(ctx, "ขวดยา", AppState.lootPotions) { AppState.lootPotions = it })
                 r1.addView(lootCb(ctx, "ของฟ้า", AppState.lootMagicBlue) { AppState.lootMagicBlue = it })
                 val r2 = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
                 r2.addView(lootCb(ctx, "เหลือง", AppState.lootRareYellow) { AppState.lootRareYellow = it })

@@ -165,6 +165,7 @@ class ScreenMonitorService : Service() {
             AppState.lastHpPercent = estimateHp(bmp, w, h)
             Vision.findMonster(bmp, w, h)
             Vision.updateMotion(bmp, w, h)
+            Vision.updateMap(bmp, w, h)
             AppState.attackIsSword = Vision.isSwordButton(bmp, w, h)
             AppState.enemyBarVisible = AppState.enemyFound
 
@@ -189,9 +190,12 @@ class ScreenMonitorService : Service() {
         if (LabelFinder.bagFullShown(bmp, w, h)) bagFullUntilMs = frameMs + 60_000L
         val bagFull = frameMs < bagFullUntilMs
         if (bagFull) AppState.debugLine = "CAP:ON | กระเป๋าเต็ม เก็บเฉพาะทอง"
-        if (AppState.lootMode == 2) return
+        if (!AppState.lootGold && !AppState.lootGear && !AppState.lootPotions) return
+        val goldOnly = !AppState.lootGear && !AppState.lootPotions
         // อ่านได้ถึง 12 ป้าย เผื่อของกองซ้อนกัน
-        val labels = LabelFinder.find(bmp, w, h).take(12)
+        val labels = LabelFinder.find(bmp, w, h)
+            .filter { !goldOnly || it.width <= w * 0.058f } // ป้ายทองสั้น อ่านน้อยลง = เร็วขึ้น
+            .take(12)
         if (labels.isEmpty()) return
         val crops = labels.map {
             val left = (it.left - 4).coerceAtLeast(0)
@@ -217,10 +221,11 @@ class ScreenMonitorService : Service() {
     // คืนเหตุผลถ้าป้ายนี้ควรเก็บ ไม่งั้นคืน null
     private fun pickReason(label: Label, text: String, bagFull: Boolean): String? {
         val t = text.replace(" ", "")
-        val isGold = Regex("ทอง[0-9]").containsMatchIn(t)
-        if (AppState.lootMode == 0 || bagFull) return if (isGold) "ทอง" else null
-        if (isGold) return if (AppState.lootGold) "ทอง" else null
-        val byText = LootFilter.checkText(t, false, AppState.lootPotions, AppState.lootItems)
+        if (Regex("ทอง[0-9]").containsMatchIn(t)) return if (AppState.lootGold) "ทอง" else null
+        if (bagFull) return null
+        if (t.contains("ขวดยา")) return if (AppState.lootPotions) "ขวดยา" else null
+        if (!AppState.lootGear) return null
+        val byText = LootFilter.checkText(t, false, false, AppState.lootItems)
         return when {
             byText.shouldPickup -> byText.reason
             label.color == 1 && AppState.lootMagicBlue -> "ของฟ้า"

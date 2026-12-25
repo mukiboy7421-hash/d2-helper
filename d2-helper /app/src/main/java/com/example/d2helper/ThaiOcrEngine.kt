@@ -99,9 +99,18 @@ class ThaiOcrEngine(private val context: Context) {
                         .copy(Bitmap.Config.ARGB_8888, true)
                     val px = IntArray(big.width * big.height)
                     big.getPixels(px, 0, big.width, 0, 0, big.width, big.height)
+                    // ป้ายตัวหนังสือขาว: เก็บเฉพาะสีขาว ตัดกองทอง/ฉากหลังออก
+                    val isWhite = BooleanArray(px.size) { i ->
+                        val r = (px[i] shr 16) and 255
+                        val g = (px[i] shr 8) and 255
+                        val b = px[i] and 255
+                        minOf(r, g, b) > 135 && maxOf(r, g, b) - minOf(r, g, b) < 50
+                    }
+                    val useWhite = isWhite.count { it } > px.size * 0.03f
                     for (i in px.indices) {
                         val p = px[i]
-                        val v = 255 - (((p shr 16) and 255) + ((p shr 8) and 255) + (p and 255)) / 3
+                        val v = if (useWhite) (if (isWhite[i]) 0 else 255)
+                        else 255 - (((p shr 16) and 255) + ((p shr 8) and 255) + (p and 255)) / 3
                         px[i] = (255 shl 24) or (v shl 16) or (v shl 8) or v
                     }
                     big.setPixels(px, 0, big.width, 0, 0, big.width, big.height)

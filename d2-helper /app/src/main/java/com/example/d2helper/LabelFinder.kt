@@ -60,7 +60,7 @@ object LabelFinder {
             val pb = p and 255
             // พื้นป้ายปกติเป็นสีมืด ป้ายที่กำลังจะเก็บเป็นสีน้ำเงิน
             blue[k] = (pb in 80..180 && pr < 70 && pg < 110 && pb - pr > 50)
-            dark[k] = maxOf(pr, pg, pb) < 60 || blue[k]
+            dark[k] = maxOf(pr, pg, pb) < 100 || blue[k]
             cls[k] = colorOf(p)
         }
         val rx = maxOf(3, (sw * 0.0043f).toInt())

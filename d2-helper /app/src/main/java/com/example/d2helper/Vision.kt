@@ -104,6 +104,35 @@ object Vision {
         }
     }
 
+    // จุดสีขาว (กำแพง/รั้ว) บนมินิแมพ ใช้เช็กว่าตัวละครขยับจริงไหม
+    @Volatile var mapSignature = BooleanArray(0)
+
+    fun updateMap(bmp: Bitmap, w: Int, h: Int) {
+        val left = (w * 0.872f).toInt()
+        val top = (h * 0.02f).toInt()
+        val cols = ((w * 0.118f).toInt()) / 2
+        val rows = ((h * 0.19f).toInt()) / 2
+        mapSignature = BooleanArray(cols * rows) { i ->
+            val p = bmp.getPixel(left + (i % cols) * 2, top + (i / cols) * 2)
+            val r = (p shr 16) and 255
+            val g = (p shr 8) and 255
+            val b = p and 255
+            minOf(r, g, b) > 120 && maxOf(r, g, b) - minOf(r, g, b) < 40
+        }
+    }
+
+    // null = กำแพงบนแมพน้อยเกินไป ตัดสินไม่ได้
+    fun mapUnchanged(before: BooleanArray, after: BooleanArray): Boolean? {
+        if (before.size != after.size) return null
+        var any = 0
+        var diff = 0
+        for (i in before.indices) {
+            if (before[i] || after[i]) any++
+            if (before[i] != after[i]) diff++
+        }
+        return if (any < 40) null else diff < any * 0.2f
+    }
+
     // ปุ่มตีตอนนี้เป็นรูปดาบ หรือกลายเป็นปุ่มเก็บของ (ถุงมือ/หีบ)
     fun isSwordButton(bmp: Bitmap, w: Int, h: Int): Boolean {
         var bright = 0
