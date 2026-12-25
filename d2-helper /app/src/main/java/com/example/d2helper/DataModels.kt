@@ -72,6 +72,10 @@ object AppState {
     @Volatile var autoMapOcrEnabled = true
     @Volatile var walkDir = 0 // 0=อัตโนมัติ(หลบกำแพง), 1=ขวา, 2=ลง, 3=ซ้าย, 4=ขึ้น
 
+    // โหมดเก็บของ: 0=ทองอย่างเดียว 1=ตามที่ติ๊กใน ⚙ 2=ไม่เก็บ
+    @Volatile var lootMode = 0
+    @Volatile var attackIsSword = true
+
     // ฟิลเตอร์เก็บของละเอียด
     @Volatile var lootGold = true
     @Volatile var lootPotions = true
@@ -89,6 +93,7 @@ object AppState {
         hpThreshold = p.getInt("hp", 60).coerceIn(10, 95)
         autoMapOcrEnabled = p.getBoolean("autoMap", true)
         walkDir = p.getInt("walkDir", 0).coerceIn(0, 4)
+        lootMode = p.getInt("lMode", 0).coerceIn(0, 2)
         lootGold = p.getBoolean("lGold", true)
         lootPotions = p.getBoolean("lPot", true)
         lootItems = p.getBoolean("lItem", true)
@@ -102,7 +107,7 @@ object AppState {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .putString("area", currentAreaId).putInt("hp", hpThreshold)
             .putBoolean("autoMap", autoMapOcrEnabled).putInt("walkDir", walkDir)
-            .putBoolean("lGold", lootGold).putBoolean("lPot", lootPotions).putBoolean("lItem", lootItems)
+            .putInt("lMode", lootMode).putBoolean("lGold", lootGold).putBoolean("lPot", lootPotions).putBoolean("lItem", lootItems)
             .putBoolean("lBlue", lootMagicBlue).putBoolean("lYel", lootRareYellow)
             .putBoolean("lUniq", lootUniqueGold).putBoolean("lSet", lootSetGreen).apply()
     }

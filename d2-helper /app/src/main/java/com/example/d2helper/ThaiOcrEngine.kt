@@ -83,13 +83,18 @@ class ThaiOcrEngine(private val context: Context) {
     val isIdle: Boolean get() = ready && !busy
 
     // อ่านป้ายชื่อทีละป้าย: ขยาย 3 เท่า และกลับเป็นตัวดำพื้นขาวให้อ่านง่าย
-    fun recognizeLabelsAsync(crops: List<Bitmap>, onResult: (List<String>) -> Unit) {
+    fun recognizeLabelsAsync(
+        crops: List<Bitmap>,
+        isWanted: (Int, String) -> Boolean,
+        onResult: (List<String>) -> Unit
+    ) {
         if (!isIdle) return
         busy = true
         executor.execute {
             try {
                 val api = tess ?: return@execute
-                val texts = crops.map { crop ->
+                val texts = ArrayList<String>()
+                for ((index, crop) in crops.withIndex()) {
                     val big = Bitmap.createScaledBitmap(crop, crop.width * 3, crop.height * 3, true)
                         .copy(Bitmap.Config.ARGB_8888, true)
                     val px = IntArray(big.width * big.height)
@@ -104,7 +109,8 @@ class ThaiOcrEngine(private val context: Context) {
                     val text = api.getUTF8Text()?.trim() ?: ""
                     api.clear()
                     big.recycle()
-                    text
+                    texts.add(text)
+                    if (isWanted(index, text)) break // เจอแล้วไม่ต้องอ่านต่อ
                 }
                 onResult(texts)
             } catch (_: Exception) {

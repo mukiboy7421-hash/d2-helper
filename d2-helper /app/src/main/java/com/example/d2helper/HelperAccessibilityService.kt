@@ -79,6 +79,7 @@ class HelperAccessibilityService : AccessibilityService() {
     private var walking = false
     private var lootReadyMs = 0L
     private var lootTries = 0
+    private var lastLootName = ""
     private var lootBlockedUntil = 0L
 
     private val autoLoop = object : Runnable {
@@ -122,7 +123,7 @@ class HelperAccessibilityService : AccessibilityService() {
 
                 // เก็บของ: แตะที่ป้ายชื่อโดยตรง (ไม่ทำตอนเปิดเมนูบอทอยู่)
                 val menuOpen = panelView?.visibility == View.VISIBLE
-                if (!menuOpen && now >= lootBlockedUntil && now - AppState.lastLootTriggerMs < 1500L) {
+                if (!menuOpen && now >= lootBlockedUntil && AppState.lootMode != 2 && now - AppState.lastLootTriggerMs < 2500L) {
                     walking = false
                     if (LabelFinder.seenMs < lootReadyMs) {
                         handler.postDelayed(this, 150L) // รอภาพใหม่หลังตัวละครหยุด
@@ -131,8 +132,9 @@ class HelperAccessibilityService : AccessibilityService() {
                     setStatus("เก็บ: ${AppState.lootTriggerReason}")
                     tapNormalized(LabelFinder.x, LabelFinder.y, 60L)
                     lootReadyMs = now + 900L
+                    if (lastLootName != AppState.lootTriggerReason) { lastLootName = AppState.lootTriggerReason; lootTries = 0 }
                     lootTries++
-                    if (lootTries >= 5) { lootTries = 0; lootBlockedUntil = now + 8000L }
+                    if (lootTries >= 6) { lootTries = 0; lootBlockedUntil = now + 8000L }
                     handler.postDelayed(this, 900L)
                     return
                 }
@@ -149,7 +151,7 @@ class HelperAccessibilityService : AccessibilityService() {
                 }
 
                 // มอนเลือดเต็มไม่มีหลอดให้เห็น จึงกดตีหลังเดินทุกก้าว ให้เกมเล็งมอนใกล้ตัวเอง
-                if (walking) {
+                if (walking && AppState.attackIsSword) {
                     walking = false
                     setStatus("HP $hp% • ลองตีหามอน")
                     tapNormalized(ATTACK_BTN_X, ATTACK_BTN_Y, 60L)
@@ -331,7 +333,24 @@ class HelperAccessibilityService : AccessibilityService() {
                     layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
                     setOnClickListener { AppState.isRunning = false; hideOverlay() }
                 }
-                bar.addView(btnStart); bar.addView(ver); bar.addView(btnMenu); bar.addView(btnClose)
+                // ปุ่มเก็บของบนแถบลอย กดสลับ: ทอง → ตามติ๊ก → ปิด
+                val btnLoot = TextView(ctx).apply {
+                    textSize = 11f; typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(Color.WHITE); gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(dp(58), dp(34)).apply { rightMargin = dp(6) }
+                }
+                fun showLootMode() {
+                    btnLoot.text = when (AppState.lootMode) { 0 -> "☑ ทอง"; 1 -> "☑ ตามติ๊ก"; else -> "☐ เก็บ" }
+                    btnLoot.background = pill(if (AppState.lootMode == 2) "#455A64" else "#8D6E1F", 10)
+                }
+                showLootMode()
+                btnLoot.setOnClickListener {
+                    AppState.lootMode = (AppState.lootMode + 1) % 3
+                    AppState.lastLootTriggerMs = 0L
+                    AppState.savePrefs(this@HelperAccessibilityService)
+                    showLootMode()
+                }
+                bar.addView(btnStart); bar.addView(ver); bar.addView(btnLoot); bar.addView(btnMenu); bar.addView(btnClose)
 
                 val panel = LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL

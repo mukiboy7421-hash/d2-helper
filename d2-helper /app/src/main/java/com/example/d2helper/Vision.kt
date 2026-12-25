@@ -104,6 +104,19 @@ object Vision {
         }
     }
 
+    // ปุ่มตีตอนนี้เป็นรูปดาบ หรือกลายเป็นปุ่มเก็บของ (ถุงมือ/หีบ)
+    fun isSwordButton(bmp: Bitmap, w: Int, h: Int): Boolean {
+        var bright = 0
+        var total = 0
+        for (y in (h * 0.765f).toInt() until (h * 0.83f).toInt() step 2) {
+            for (x in (w * 0.925f).toInt() until (w * 0.958f).toInt() step 2) {
+                if (((bmp.getPixel(x, y) shr 16) and 255) > 170) bright++
+                total++
+            }
+        }
+        return total > 0 && bright > total * 0.15f
+    }
+
     private fun isDark(bmp: Bitmap, x: Int, y: Int): Boolean {
         if (x < 0 || y < 0 || x >= bmp.width || y >= bmp.height) return false
         val p = bmp.getPixel(x, y)

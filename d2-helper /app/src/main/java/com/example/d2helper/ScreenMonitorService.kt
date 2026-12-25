@@ -163,6 +163,7 @@ class ScreenMonitorService : Service() {
             AppState.lastHpPercent = estimateHp(bmp, w, h)
             Vision.findMonster(bmp, w, h)
             Vision.updateMotion(bmp, w, h)
+            AppState.attackIsSword = Vision.isSwordButton(bmp, w, h)
             AppState.enemyBarVisible = AppState.enemyFound
 
             val mapRes = MinimapNavigator.scan(bmp, w, h)
@@ -186,37 +187,45 @@ class ScreenMonitorService : Service() {
         if (LabelFinder.bagFullShown(bmp, w, h)) bagFullUntilMs = frameMs + 60_000L
         val bagFull = frameMs < bagFullUntilMs
         if (bagFull) AppState.debugLine = "CAP:ON | กระเป๋าเต็ม เก็บเฉพาะทอง"
-        val labels = LabelFinder.find(bmp, w, h).take(5)
+        if (AppState.lootMode == 2) return
+        // อ่านได้ถึง 12 ป้าย เผื่อของกองซ้อนกัน
+        val labels = LabelFinder.find(bmp, w, h).take(12)
         if (labels.isEmpty()) return
         val crops = labels.map {
             val left = (it.left - 4).coerceAtLeast(0)
             val top = (it.top - 4).coerceAtLeast(0)
             val cw = (it.width + 8).coerceAtMost(w - left)
             val ch = (it.height + 8).coerceAtMost(h - top)
-            val sub = Bitmap.createBitmap(bmp, left, top, cw, ch)
-            sub.copy(Bitmap.Config.ARGB_8888, false)
+            Bitmap.createBitmap(bmp, left, top, cw, ch).copy(Bitmap.Config.ARGB_8888, false)
         }
-        thaiOcr.recognizeLabelsAsync(crops) { texts ->
+        thaiOcr.recognizeLabelsAsync(crops, { i, text -> pickReason(labels[i], text, bagFull) != null }) { texts ->
             for ((label, text) in labels.zip(texts)) {
-                val t = text.replace(" ", "")
-                val byText = LootFilter.checkText(t, AppState.lootGold, AppState.lootPotions, AppState.lootItems)
-                val reason = when {
-                    byText.shouldPickup -> byText.reason
-                    label.color == 1 && AppState.lootMagicBlue -> "ของฟ้า"
-                    label.color == 2 && AppState.lootRareYellow -> "ของเหลือง"
-                    label.color == 3 && AppState.lootUniqueGold -> "ของทอง(Unique)"
-                    label.color == 4 && AppState.lootSetGreen -> "ของเขียว(Set)"
-                    else -> null
-                } ?: continue
-                if (bagFull && !t.contains("ทอง")) continue
+                val reason = pickReason(label, text, bagFull) ?: continue
                 LabelFinder.x = (label.left + label.width / 2f) / w
                 LabelFinder.y = (label.top + label.height / 2f) / h
                 LabelFinder.seenMs = frameMs
-                AppState.lootTriggerReason = "$reason ${t.take(12)}"
+                AppState.lootTriggerReason = "$reason ${text.replace(" ", "").take(12)}"
                 AppState.lastLootTriggerMs = System.currentTimeMillis()
                 break
             }
             AppState.debugLine = "CAP:ON | ${if (bagFull) "กระเป๋าเต็ม " else ""}ป้าย: ${texts.joinToString(",").take(30)} | $lastMapSummary"
+        }
+    }
+
+    // คืนเหตุผลถ้าป้ายนี้ควรเก็บ ไม่งั้นคืน null
+    private fun pickReason(label: Label, text: String, bagFull: Boolean): String? {
+        val t = text.replace(" ", "")
+        val isGold = Regex("ทอง[0-9]").containsMatchIn(t)
+        if (AppState.lootMode == 0 || bagFull) return if (isGold) "ทอง" else null
+        if (isGold) return if (AppState.lootGold) "ทอง" else null
+        val byText = LootFilter.checkText(t, false, AppState.lootPotions, AppState.lootItems)
+        return when {
+            byText.shouldPickup -> byText.reason
+            label.color == 1 && AppState.lootMagicBlue -> "ของฟ้า"
+            label.color == 2 && AppState.lootRareYellow -> "ของเหลือง"
+            label.color == 3 && AppState.lootUniqueGold -> "ของทอง(Unique)"
+            label.color == 4 && AppState.lootSetGreen -> "ของเขียว(Set)"
+            else -> null
         }
     }
 
