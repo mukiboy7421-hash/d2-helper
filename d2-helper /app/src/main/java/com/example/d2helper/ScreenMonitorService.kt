@@ -121,6 +121,7 @@ class ScreenMonitorService : Service() {
                 override fun onStop() {
                     if (mediaProjection !== mp) return
                     AppState.captureActive = false
+                    AppState.captureLost = true
                     AppState.isRunning = false
                     AppState.lastStatus = "⚠ ระบบตัดภาพหน้าจอ กรุณากดเริ่มใหม่"
                     AppState.debugLine = "CAP:OFF | MediaProjection หยุดทำงาน"
@@ -141,6 +142,7 @@ class ScreenMonitorService : Service() {
                 handler
             )
             AppState.captureActive = true
+            AppState.captureLost = false
             AppState.debugLine = "CAP:ON | กำลังเริ่มสแกน..."
         } catch (e: Exception) {
             AppState.captureActive = false

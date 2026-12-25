@@ -55,6 +55,7 @@ object AppState {
 
     @Volatile var isRunning = false
     @Volatile var captureActive = false
+    @Volatile var captureLost = false // ระบบตัดการจับภาพกลางคัน
     @Volatile var currentAreaId = "blood_moor"
     @Volatile var lastDetectedText = ""
     @Volatile var lastStatus = "พร้อมใช้งาน"

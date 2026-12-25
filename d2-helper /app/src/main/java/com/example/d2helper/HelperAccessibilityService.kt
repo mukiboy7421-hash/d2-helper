@@ -87,6 +87,15 @@ class HelperAccessibilityService : AccessibilityService() {
             try {
                 debugText?.text = AppState.debugLine
                 if (!AppState.isRunning) { walking = false; updateToggleUi(); handler.postDelayed(this, 300L); return }
+                if (AppState.captureLost) {
+                    // ไม่มีภาพ = บอทตาบอด ห้ามเดินต่อ
+                    AppState.isRunning = false
+                    updateToggleUi()
+                    setStatus("⚠ การจับภาพหยุด กลับเข้าแอปแล้วกดปุ่ม 3 ใหม่")
+                    android.widget.Toast.makeText(this@HelperAccessibilityService, "การจับภาพหยุด: กลับเข้าแอป D2 Helper แล้วกดปุ่ม 3 ใหม่", android.widget.Toast.LENGTH_LONG).show()
+                    handler.postDelayed(this, 300L)
+                    return
+                }
                 val now = System.currentTimeMillis()
                 if (busy && now - busySinceMs > 2500L) busy = false
                 if (busy) { handler.postDelayed(this, 100L); return }
