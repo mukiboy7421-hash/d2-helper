@@ -106,12 +106,35 @@ object Vision {
 
     // จุดสีขาว (กำแพง/รั้ว) บนมินิแมพ ใช้เช็กว่าตัวละครขยับจริงไหม
     @Volatile var mapSignature = BooleanArray(0)
+    @Volatile private var mapCols = 0
+    @Volatile private var mapCenterX = 0
+    @Volatile private var mapCenterY = 0
+
+    // มีกำแพงใกล้ ๆ ในทิศนี้ไหม (0=ขวา วนตามเข็ม ทีละ 45 องศา)
+    fun wallAhead(dir: Int): Boolean {
+        val map = mapSignature
+        val cols = mapCols
+        if (cols == 0 || map.isEmpty()) return false
+        val angle = dir * Math.PI / 4
+        val dx = kotlin.math.cos(angle)
+        val dy = kotlin.math.sin(angle)
+        var hits = 0
+        for (dist in 4..13) for (side in -2..2) {
+            val x = Math.round(mapCenterX + dx * dist - dy * side).toInt()
+            val y = Math.round(mapCenterY + dy * dist + dx * side).toInt()
+            if (x in 0 until cols && y >= 0 && y * cols + x < map.size && map[y * cols + x]) hits++
+        }
+        return hits >= 3
+    }
 
     fun updateMap(bmp: Bitmap, w: Int, h: Int) {
         val left = (w * 0.872f).toInt()
         val top = (h * 0.02f).toInt()
         val cols = ((w * 0.118f).toInt()) / 2
         val rows = ((h * 0.19f).toInt()) / 2
+        mapCols = cols
+        mapCenterX = ((w * 0.9305f).toInt() - left) / 2
+        mapCenterY = ((h * 0.115f).toInt() - top) / 2
         mapSignature = BooleanArray(cols * rows) { i ->
             val p = bmp.getPixel(left + (i % cols) * 2, top + (i / cols) * 2)
             val r = (p shr 16) and 255

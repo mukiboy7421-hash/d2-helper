@@ -194,7 +194,7 @@ class ScreenMonitorService : Service() {
         val goldOnly = !AppState.lootGear && !AppState.lootPotions
         // อ่านได้ถึง 12 ป้าย เผื่อของกองซ้อนกัน
         val labels = LabelFinder.find(bmp, w, h)
-            .filter { !goldOnly || it.width <= w * 0.058f } // ป้ายทองสั้น อ่านน้อยลง = เร็วขึ้น
+            .filter { !goldOnly || it.width <= w * 0.078f } // ป้ายทองสั้น อ่านน้อยลง = เร็วขึ้น
             .take(12)
         if (labels.isEmpty()) return
         val crops = labels.map {

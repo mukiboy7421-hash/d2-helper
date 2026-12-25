@@ -38,7 +38,6 @@ class HelperAccessibilityService : AccessibilityService() {
         const val ATTACK_BTN_Y = 0.87f
         const val POTION_BTN_X = 0.41f // ขวดยาช่องแรก (0.35 คือปุ่มแต้มสเตตัส)
         const val POTION_BTN_Y = 0.94f
-        private const val WALK_MS = 2000L
         const val PICKUP_BTN_X = 0.965f
         const val PICKUP_BTN_Y = 0.34f
 
@@ -82,7 +81,12 @@ class HelperAccessibilityService : AccessibilityService() {
     private var potionSlot = 0
     private var mapBefore = BooleanArray(0)
     private var lastStuckMs = 0L
-    private var walkEndMs = 0L
+    private var walkActive = false
+    private var walkGeneration = 0
+    private var walkX = 0f
+    private var walkY = 0f
+    private var headingSinceMs = 0L
+    private var lastProbeMs = 0L
     private var checkMs = 0L
     private var fightStartMs = 0L
     private var ignoreEnemyUntil = 0L
@@ -111,7 +115,7 @@ class HelperAccessibilityService : AccessibilityService() {
                 val hp = AppState.lastHpPercent
                 if (hp in 1 until AppState.hpThreshold && now - lastPotionMs >= AppState.potionCooldownMs) {
                     lastPotionMs = now
-                    walkEndMs = 0L // การแตะจะยกนิ้วจากจอย เดินใหม่รอบถัดไป
+                    walkActive = false // การแตะจะยกนิ้วจากจอย เดินใหม่รอบถัดไป
                     // สลับกดขวดยา 4 ช่อง เผื่อช่องใดหมด
                     tapNormalized(POTION_BTN_X + 0.06f * potionSlot, POTION_BTN_Y, 60L)
                     potionSlot = (potionSlot + 1) % 4
@@ -137,15 +141,17 @@ class HelperAccessibilityService : AccessibilityService() {
                         handler.postDelayed(this, 100L)
                         return
                     }
-                    if (AppState.enemyDist <= 0.45f) {
-                        walkEndMs = 0L
+                    // ถ้าปุ่มตีกลายเป็นปุ่มเก็บของ และไม่ได้เปิด "ของ" ห้ามกด (ไม่งั้นจะเก็บของมั่ว)
+                    val canAttack = AppState.attackIsSword || AppState.lootGear
+                    if (AppState.enemyDist <= 0.45f && canAttack) {
+                        walkActive = false
                         setStatus("HP $hp% • ตีมอน")
                         tapNormalized(ATTACK_BTN_X, ATTACK_BTN_Y, 60L)
                         handler.postDelayed(this, 280L)
                         return
                     }
                     if (AppState.walkAndAttack) {
-                        walkEndMs = 0L
+                        walkActive = false
                         setStatus("HP $hp% • เดินเข้าหามอน")
                         longWalk(jx, jy, jx + AppState.enemyDirX * r, jy + AppState.enemyDirY * r, 400L)
                         handler.postDelayed(this, 420L)
@@ -156,7 +162,7 @@ class HelperAccessibilityService : AccessibilityService() {
                 // เก็บของ: แตะที่ป้ายชื่อโดยตรง (ไม่ทำตอนเปิดเมนูบอทอยู่)
                 val menuOpen = panelView?.visibility == View.VISIBLE
                 if (!menuOpen && now >= lootBlockedUntil && (AppState.lootGold || AppState.lootGear || AppState.lootPotions) && now - AppState.lastLootTriggerMs < 6000L) {
-                    if (walkEndMs > now) { // หยุดเดินก่อน แล้วรอภาพนิ่ง
+                    if (walkActive) { // หยุดเดินก่อน แล้วรอภาพนิ่ง
                         stopWalk()
                         lootReadyMs = now + 300L
                     }
@@ -182,32 +188,38 @@ class HelperAccessibilityService : AccessibilityService() {
                 }
 
                 // ระหว่างเดิน: เช็กทุก 0.7 วิ ว่าขยับจริงไหม
-                val walkingNow = walkEndMs > now + 60L
-                var turn = stuckCount >= 2
-                if (walkingNow && now - checkMs >= 700L) {
+                if (walkActive && now - checkMs >= 700L) {
                     val motion = Vision.averageMotion()
                     val same = Vision.mapUnchanged(mapBefore, Vision.mapSignature)
                     stuckCount = if (same ?: (motion in 0f..2.5f)) stuckCount + 1 else 0
                     mapBefore = Vision.mapSignature
                     Vision.resetMotion()
                     checkMs = now
-                    turn = stuckCount >= 2
                 }
+                // ไปทิศเดิมนานเกินไป (เช่น ไถลตามกำแพง) ให้เปลี่ยนทาง
+                if (walkActive && now - headingSinceMs > 12000L) stuckCount = 2
 
-                if (!walkingNow || turn) {
-                    val d = chooseWalkDirection(now)
-                    dirIdx = d
-                    val (dx, dy) = patrolDirs[d]
-                    setStatus("HP $hp% • ${patrolLabels[d]}")
-                    if (!walkingNow || turn) {
-                        mapBefore = Vision.mapSignature
-                        Vision.resetMotion()
-                        checkMs = now
-                    }
-                    walkEndMs = now + WALK_MS
-                    patrolWalk(jx, jy, jx + dx * r, jy + dy * r)
+                var d = chooseWalkDirection(now)
+                // มีกำแพงอยู่ข้างหน้าบนมินิแมพ: เบนออกก่อนชน
+                if (AppState.walkDir == 0 && Vision.wallAhead(d)) {
+                    val side = if (badDirs.size % 2 == 0) 1 else 7
+                    d = intArrayOf(side, 8 - side, side * 2 % 8, (8 - side) * 2 % 8, 3, 5, 4)
+                        .map { (d + it) % 8 }
+                        .firstOrNull { !Vision.wallAhead(it) && it !in badDirs } ?: d
                 }
-                handler.postDelayed(this, 120L)
+                if (d != dirIdx % 8 || !walkActive) headingSinceMs = now
+                if (!walkActive || d != dirIdx % 8) {
+                    mapBefore = Vision.mapSignature
+                    Vision.resetMotion()
+                    checkMs = now
+                }
+                dirIdx = d
+                val (dx, dy) = patrolDirs[d]
+                setStatus("HP $hp% • ${patrolLabels[d]}")
+                walkX = jx + dx * r
+                walkY = jy + dy * r
+                if (!walkActive) startWalk(jx, jy)
+                handler.postDelayed(this, 150L)
             } catch (_: Exception) {
                 busy = false
                 handler.postDelayed(this, 400L)
@@ -235,26 +247,62 @@ class HelperAccessibilityService : AccessibilityService() {
         return options.minByOrNull { walls.getOrElse(it) { 0 } } ?: ((cur + 4) % 8)
     }
 
-    // เดินยาวต่อเนื่อง และแตะปุ่มตีด้วยอีกนิ้วโดยไม่ต้องหยุดเดิน (เผื่อมอนเลือดเต็มยังไม่มีหลอด)
-    private fun patrolWalk(sx: Float, sy: Float, ex: Float, ey: Float) {
+    // กดจอยค้างต่อเนื่องโดยไม่ยกนิ้ว แล้วเปลี่ยนทิศระหว่างทางได้
+    private fun startWalk(jx: Float, jy: Float) {
+        walkActive = true
+        val generation = ++walkGeneration
+        val x = walkX
+        val y = walkY
+        val path = Path().apply { moveTo(jx, jy); lineTo(x, y) }
+        sendWalk(GestureDescription.StrokeDescription(path, 0L, 80L, true), null, x, y, generation)
+    }
+
+    private fun sendWalk(
+        stroke: GestureDescription.StrokeDescription,
+        tap: GestureDescription.StrokeDescription?,
+        endX: Float,
+        endY: Float,
+        generation: Int
+    ) {
         try {
-            val builder = GestureDescription.Builder()
-            val move = Path().apply { moveTo(sx, sy); lineTo(ex, ey) }
-            builder.addStroke(GestureDescription.StrokeDescription(move, 0L, WALK_MS))
-            if (AppState.attackIsSword && AppState.walkAndAttack) {
-                val (sw, sh) = getScreenSize()
-                val tap = Path().apply { moveTo(sw * ATTACK_BTN_X, sh * ATTACK_BTN_Y) }
-                builder.addStroke(GestureDescription.StrokeDescription(tap, 900L, 60L))
-            }
-            dispatchGesture(builder.build(), null, null)
+            val builder = GestureDescription.Builder().addStroke(stroke)
+            if (tap != null) builder.addStroke(tap)
+            val ok = dispatchGesture(builder.build(), object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    if (!walkActive || generation != walkGeneration) return
+                    val tx = walkX
+                    val ty = walkY
+                    val turning = kotlin.math.abs(tx - endX) > 3f || kotlin.math.abs(ty - endY) > 3f
+                    // ขยับ 1 พิกเซลสลับไปมาเพื่อค้างจอยไว้
+                    val nx = if (turning) tx else if (endX > tx) tx else tx + 1f
+                    val path = Path().apply { moveTo(endX, endY); lineTo(nx, ty) }
+                    val next = stroke.continueStroke(path, 0L, if (turning) 80L else 250L, true)
+                    // แตะตีด้วยอีกนิ้วทุก 1.5 วิ เฉพาะตอนปุ่มยังเป็นรูปดาบ
+                    var probe: GestureDescription.StrokeDescription? = null
+                    val now = System.currentTimeMillis()
+                    if (!turning && AppState.walkAndAttack && AppState.attackIsSword && now - lastProbeMs > 1500L) {
+                        lastProbeMs = now
+                        val (sw, sh) = getScreenSize()
+                        val at = Path().apply { moveTo(sw * ATTACK_BTN_X, sh * ATTACK_BTN_Y) }
+                        probe = GestureDescription.StrokeDescription(at, 0L, 60L)
+                    }
+                    sendWalk(next, probe, nx, ty, generation)
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    if (generation == walkGeneration) walkActive = false
+                }
+            }, handler)
+            if (!ok) walkActive = false
         } catch (_: Exception) {
+            walkActive = false
         }
     }
 
     // แตะจอยเบา ๆ เพื่อยกเลิกท่าเดินที่ค้างอยู่
     private fun stopWalk() {
-        if (walkEndMs <= System.currentTimeMillis()) return
-        walkEndMs = 0L
+        if (!walkActive) return
+        walkActive = false
         val (sw, sh) = getScreenSize()
         quickTap(sw * JOY_CENTER_X, sh * JOY_CENTER_Y, 30L)
     }
