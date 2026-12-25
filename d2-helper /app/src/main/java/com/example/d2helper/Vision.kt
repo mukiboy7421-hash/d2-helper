@@ -1,0 +1,112 @@
+package com.example.d2helper
+
+import android.graphics.Bitmap
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.sqrt
+
+object Vision {
+    private var prev: IntArray? = null
+    private var motionSum = 0f
+    private var motionCount = 0
+    private var seenFrames = 0
+    private var lastSeenMs = 0L
+
+    @Synchronized fun resetMotion() { motionSum = 0f; motionCount = 0 }
+    @Synchronized fun averageMotion(): Float = if (motionCount == 0) -1f else motionSum / motionCount
+
+    // วัดว่าฉากขยับไหม (ไม่นับกลางจอที่ตัวละครยืน) ใช้จับว่าเดินติด
+    @Synchronized fun updateMotion(bmp: Bitmap, w: Int, h: Int) {
+        val cur = IntArray(48 * 24)
+        for (j in 0 until 24) for (i in 0 until 48) {
+            val fx = 0.15f + 0.65f * i / 48f
+            val fy = 0.10f + 0.62f * j / 24f
+            if (fx > 0.42f && fx < 0.58f && fy > 0.28f && fy < 0.60f) continue
+            val p = bmp.getPixel((w * fx).toInt(), (h * fy).toInt())
+            cur[j * 48 + i] = (((p shr 16) and 255) + ((p shr 8) and 255) + (p and 255)) / 3
+        }
+        val old = prev
+        if (old != null) {
+            var d = 0
+            for (k in cur.indices) d += abs(cur[k] - old[k])
+            motionSum += d.toFloat() / cur.size
+            motionCount++
+        }
+        prev = cur
+    }
+
+    // หาหลอดเลือดมอน = แถบสีแดงเตี้ย ๆ ทรงสี่เหลี่ยม บนล่างเป็นสีมืด แล้วเลือกตัวใกล้สุด
+    fun findMonster(bmp: Bitmap, w: Int, h: Int) {
+        val x0 = (w * 0.08f).toInt()
+        val y0 = (h * 0.08f).toInt()
+        val rw = (w * 0.85f).toInt() - x0
+        val rh = (h * 0.76f).toInt() - y0
+        val px = IntArray(rw * rh)
+        bmp.getPixels(px, 0, rw, x0, y0, rw, rh)
+        val red = BooleanArray(rw * rh) { k ->
+            val p = px[k]
+            val r = (p shr 16) and 255
+            val g = (p shr 8) and 255
+            val b = p and 255
+            r > 130 && g < 70 && b < 70 && r > g * 2.4f
+        }
+        val stack = IntArray(rw * rh)
+        val charX = w * 0.50f
+        val charY = h * 0.46f
+        var best = Float.MAX_VALUE
+        var bestDx = 0f
+        var bestDy = 0f
+        for (start in red.indices) {
+            if (!red[start]) continue
+            var top = 0
+            stack[top++] = start
+            red[start] = false
+            var minX = rw; var maxX = 0; var minY = rh; var maxY = 0; var count = 0
+            while (top > 0) {
+                val k = stack[--top]
+                val x = k % rw
+                val y = k / rw
+                count++
+                if (x < minX) minX = x
+                if (x > maxX) maxX = x
+                if (y < minY) minY = y
+                if (y > maxY) maxY = y
+                if (x > 0 && red[k - 1]) { red[k - 1] = false; stack[top++] = k - 1 }
+                if (x < rw - 1 && red[k + 1]) { red[k + 1] = false; stack[top++] = k + 1 }
+                if (y > 0 && red[k - rw]) { red[k - rw] = false; stack[top++] = k - rw }
+                if (y < rh - 1 && red[k + rw]) { red[k + rw] = false; stack[top++] = k + rw }
+            }
+            val bw = maxX - minX + 1
+            val bh = maxY - minY + 1
+            if (bh < h * 0.0034f || bh > h * 0.013f) continue
+            if (bw < w * 0.0035f || bw > w * 0.045f || bw < bh * 1.3f) continue
+            if (count < bw * bh * 0.72f) continue
+            val cx = x0 + (minX + maxX) / 2
+            val gap = max(3, (h * 0.004f).toInt())
+            if (!isDark(bmp, cx, y0 + minY - gap) || !isDark(bmp, cx, y0 + maxY + 1 + gap)) continue
+            val dx = cx - charX
+            val dy = (y0 + maxY + h * 0.06f) - charY
+            val d = sqrt(dx * dx + dy * dy)
+            if (d < best) { best = d; bestDx = dx; bestDy = dy }
+        }
+        val now = System.currentTimeMillis()
+        if (best < Float.MAX_VALUE) {
+            seenFrames++
+            lastSeenMs = now
+            val len = best.coerceAtLeast(1f)
+            AppState.enemyDirX = bestDx / len
+            AppState.enemyDirY = bestDy / len
+            AppState.enemyDist = best / h
+            if (seenFrames >= 2) AppState.enemyFound = true
+        } else if (now - lastSeenMs > 700L) {
+            seenFrames = 0
+            AppState.enemyFound = false
+        }
+    }
+
+    private fun isDark(bmp: Bitmap, x: Int, y: Int): Boolean {
+        if (x < 0 || y < 0 || x >= bmp.width || y >= bmp.height) return false
+        val p = bmp.getPixel(x, y)
+        return ((p shr 16) and 255) < 100 && ((p shr 8) and 255) < 100 && (p and 255) < 100
+    }
+}

@@ -32,10 +32,10 @@ class HelperAccessibilityService : AccessibilityService() {
 
     companion object {
         const val APP_VERSION = "v3.1"
-        const val JOY_CENTER_X = 0.115f
-        const val JOY_CENTER_Y = 0.835f
+        const val JOY_CENTER_X = 0.123f
+        const val JOY_CENTER_Y = 0.82f
         const val ATTACK_BTN_X = 0.92f
-        const val ATTACK_BTN_Y = 0.84f
+        const val ATTACK_BTN_Y = 0.87f
         const val POTION_BTN_X = 0.35f
         const val POTION_BTN_Y = 0.92f
         const val PICKUP_BTN_X = 0.965f
@@ -75,95 +75,86 @@ class HelperAccessibilityService : AccessibilityService() {
         "← ซ้าย", "↖ ซ้ายบน", "↑ บน", "↗ ขวาบน"
     )
 
+    private var walkSteps = 0
+    private var stuckCount = 0
+    private var walking = false
+
     private val autoLoop = object : Runnable {
         override fun run() {
             try {
-                handler.post { debugText?.text = AppState.debugLine }
-                if (!AppState.isRunning) { updateToggleUi(); handler.postDelayed(this, 300L); return }
+                debugText?.text = AppState.debugLine
+                if (!AppState.isRunning) { walking = false; updateToggleUi(); handler.postDelayed(this, 300L); return }
                 val now = System.currentTimeMillis()
                 if (busy && now - busySinceMs > 2500L) busy = false
                 if (busy) { handler.postDelayed(this, 100L); return }
 
-                val hpNow = AppState.lastHpPercent
-                if (hpNow < lastHp && hpNow > 0) {
-                    monsterSeenMs = now
-                    botMode = BotMode.FIGHTING
-                    burstLeft = 4
-                }
-                lastHp = hpNow
-                if (AppState.enemyBarVisible || AppState.enemyFound) monsterSeenMs = now
-
-                if (hpNow in 1 until AppState.hpThreshold && now - lastPotionMs >= AppState.potionCooldownMs) {
+                val hp = AppState.lastHpPercent
+                if (hp in 1 until AppState.hpThreshold && now - lastPotionMs >= AppState.potionCooldownMs) {
                     lastPotionMs = now
                     tapNormalized(POTION_BTN_X, POTION_BTN_Y, 60L)
-                    setStatus("HP $hpNow% • ปั้มเลือด")
+                    setStatus("HP $hp% • ปั้มเลือด")
                     handler.postDelayed(this, 220L)
                     return
                 }
 
-                if ((now - AppState.lastLootTriggerMs) < 1800L && now - lastPickupMs > 900L) {
-                    lastPickupMs = now
-                    tapNormalized(PICKUP_BTN_X, PICKUP_BTN_Y, 90L)
-                    setStatus("เก็บ: ${AppState.lootTriggerReason}")
-                    handler.postDelayed(this, 220L)
-                    return
-                }
-
-                val fighting = (now - monsterSeenMs) < 2200L || AppState.enemyBarVisible || AppState.enemyFound
                 val (sw, sh) = getScreenSize()
                 val jx = sw * JOY_CENTER_X
                 val jy = sh * JOY_CENTER_Y
                 val r = (minOf(sw, sh) * 0.16f).coerceAtLeast(130f)
 
-                when (botMode) {
-                    BotMode.WALKING -> {
-                        if (fighting) {
-                            if (AppState.walkAndAttack && AppState.enemyFound && AppState.enemyDist > 0.22f) {
-                                setStatus("HP $hpNow% • เดินเข้าหามอน")
-                                longWalk(jx, jy, jx + AppState.enemyDirX * r, jy + AppState.enemyDirY * r, 450L)
-                                handler.postDelayed(this, 480L)
-                                return
-                            }
-                            botMode = BotMode.FIGHTING
-                            burstLeft = 4
-                            setStatus("HP $hpNow% • เจอมอน! ตีรัว")
-                            handler.postDelayed(this, 80L)
-                            return
-                        }
-                        if (!AppState.walkAndAttack) {
-                            setStatus("HP $hpNow% • รอมอนใกล้ตัว")
-                            handler.postDelayed(this, 250L)
-                            return
-                        }
-                        val d = chooseWalkDirection(now)
-                        val (dx, dy) = patrolDirs[d]
-                        setStatus("HP $hpNow% • ${patrolLabels[d]}")
-                        longWalk(jx, jy, jx + dx * r, jy + dy * r, 950L)
-                        dirIdx = d
-                        handler.postDelayed(this, 1000L)
+                if (AppState.enemyFound) {
+                    walking = false
+                    if (AppState.enemyDist <= 0.25f) {
+                        setStatus("HP $hp% • ตีมอน")
+                        tapNormalized(ATTACK_BTN_X, ATTACK_BTN_Y, 60L)
+                        handler.postDelayed(this, 280L)
+                        return
                     }
-                    BotMode.FIGHTING -> {
-                        if (AppState.walkAndAttack && AppState.enemyFound && AppState.enemyDist > 0.24f) {
-                            setStatus("HP $hpNow% • เดินตามมอน")
-                            longWalk(jx, jy, jx + AppState.enemyDirX * r, jy + AppState.enemyDirY * r, 400L)
-                            handler.postDelayed(this, 430L)
-                            return
-                        }
-                        if (burstLeft > 0) {
-                            setStatus("HP $hpNow% • ตีรัว ($burstLeft)")
-                            quickTap(sw * ATTACK_BTN_X, sh * ATTACK_BTN_Y, 60L)
-                            burstLeft--
-                            handler.postDelayed(this, 180L)
-                        } else if (fighting) {
-                            burstLeft = 3
-                            handler.postDelayed(this, 150L)
-                        } else {
-                            botMode = BotMode.WALKING
-                            setStatus("HP $hpNow% • เดินวนหามอน")
-                            handler.postDelayed(this, 150L)
-                        }
+                    if (AppState.walkAndAttack) {
+                        setStatus("HP $hp% • เดินเข้าหามอน")
+                        longWalk(jx, jy, jx + AppState.enemyDirX * r, jy + AppState.enemyDirY * r, 400L)
+                        handler.postDelayed(this, 420L)
+                        return
                     }
                 }
+
+                if (now - AppState.lastLootTriggerMs < 1800L && now - lastPickupMs > 2500L) {
+                    walking = false
+                    lastPickupMs = now
+                    tapNormalized(PICKUP_BTN_X, PICKUP_BTN_Y, 90L)
+                    setStatus("เก็บ: ${AppState.lootTriggerReason}")
+                    handler.postDelayed(this, 400L)
+                    return
+                }
+
+                if (!AppState.walkAndAttack) {
+                    setStatus("HP $hp% • รอมอนใกล้ตัว")
+                    handler.postDelayed(this, 250L)
+                    return
+                }
+
+                val motion = Vision.averageMotion()
+                if (walking && motion >= 0f) {
+                    stuckCount = if (motion < 2.5f) stuckCount + 1 else 0
+                }
+
+                // แตะตีเป็นระยะ เผื่อมอนเลือดเต็มยังไม่ขึ้นหลอด
+                walkSteps++
+                if (walkSteps % 4 == 0) {
+                    walking = false
+                    tapNormalized(ATTACK_BTN_X, ATTACK_BTN_Y, 60L)
+                    handler.postDelayed(this, 500L)
+                    return
+                }
+
+                val d = chooseWalkDirection(now)
+                dirIdx = d
+                val (dx, dy) = patrolDirs[d]
+                setStatus("HP $hp% • ${patrolLabels[d]} (ขยับ ${"%.1f".format(motion)})")
+                Vision.resetMotion()
+                walking = true
+                longWalk(jx, jy, jx + dx * r, jy + dy * r, 950L)
+                handler.postDelayed(this, 1000L)
             } catch (_: Exception) {
                 busy = false
                 handler.postDelayed(this, 400L)
@@ -171,28 +162,17 @@ class HelperAccessibilityService : AccessibilityService() {
         }
     }
 
+    // เดินทิศเดิมไปเรื่อย ๆ เปลี่ยนเมื่อติด
     private fun chooseWalkDirection(now: Long): Int {
         if (AppState.walkDir in 1..4) {
             return when (AppState.walkDir) { 1 -> 0; 2 -> 2; 3 -> 4; else -> 6 }
         }
-        val walls = AppState.wallScores
         val cur = dirIdx % 8
-        if (walls.size == 8 && walls[cur] >= 3) {
-            nextDirSwitchMs = now + 1500L
-            return (0 until 8).minByOrNull { walls[it] } ?: AppState.bestOpenDir
-        }
-        if (now >= nextDirSwitchMs) {
-            nextDirSwitchMs = now + 1800L
-            val openDirs = if (walls.size == 8) {
-                val minScore = walls.minOrNull() ?: 0
-                (0 until 8).filter { walls[it] <= minScore + 1 }
-            } else {
-                (0 until 8).toList()
-            }
-            val pool = openDirs.filter { it != cur }.ifEmpty { openDirs }
-            return pool[Random.nextInt(pool.size)]
-        }
-        return cur
+        if (stuckCount < 2) return cur
+        stuckCount = 0
+        val walls = AppState.wallScores
+        val options = listOf(2, 3, 5, 6).map { (cur + it) % 8 }.shuffled()
+        return options.minByOrNull { walls.getOrElse(it) { 0 } } ?: ((cur + 4) % 8)
     }
 
     override fun onServiceConnected() {

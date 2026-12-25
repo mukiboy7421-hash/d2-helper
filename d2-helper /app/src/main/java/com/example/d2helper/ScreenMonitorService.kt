@@ -41,8 +41,11 @@ class ScreenMonitorService : Service() {
 
     private val captureLoop = object : Runnable {
         override fun run() {
-            if (AppState.captureActive) grabAndAnalyze()
-            handler.postDelayed(this, 550L)
+            if (AppState.captureActive) {
+                matchScreenSize()
+                grabAndAnalyze()
+            }
+            handler.postDelayed(this, 300L)
         }
     }
 
@@ -154,25 +157,14 @@ class ScreenMonitorService : Service() {
             val h = image.height.coerceAtLeast(1)
 
             AppState.lastHpPercent = estimateHp(bmp, w, h)
-            val topBar = detectEnemyBar(bmp, w, h)
-            val fieldEnemy = detectEnemyTarget(bmp, w, h)
-            AppState.enemyBarVisible = topBar || fieldEnemy
-            if (AppState.isRunning && AppState.enemyBarVisible) {
-                HelperAccessibilityService.instance?.notifyMonsterMatched()
-            }
+            Vision.findMonster(bmp, w, h)
+            Vision.updateMotion(bmp, w, h)
+            AppState.enemyBarVisible = AppState.enemyFound
 
             val mapRes = MinimapNavigator.scan(bmp, w, h)
             AppState.wallScores = mapRes.wallScores
             AppState.bestOpenDir = mapRes.bestDir
             lastMapSummary = mapRes.blockedSummary
-
-            val colorLoot = LootFilter.checkRarityColors(
-                bmp, w, h, AppState.lootMagicBlue, AppState.lootRareYellow, AppState.lootUniqueGold, AppState.lootSetGreen
-            )
-            if (colorLoot.shouldPickup) {
-                AppState.lootTriggerReason = colorLoot.reason
-                AppState.lastLootTriggerMs = System.currentTimeMillis()
-            }
 
             val now = System.currentTimeMillis()
             if (now - lastOcrMs >= 1100L) {
@@ -213,63 +205,24 @@ class ScreenMonitorService : Service() {
         return if (tot > 0) (red * 100 / tot).coerceIn(0, 100) else 100
     }
 
-    private fun detectEnemyBar(bmp: Bitmap, w: Int, h: Int): Boolean {
-        val x0 = (w * 0.36f).toInt().coerceIn(0, bmp.width - 1)
-        val x1 = (w * 0.64f).toInt().coerceIn(0, bmp.width - 1)
-        val y0 = (h * 0.04f).toInt().coerceIn(0, bmp.height - 1)
-        val y1 = (h * 0.14f).toInt().coerceIn(0, bmp.height - 1)
-        var hits = 0; var y = y0
-        while (y <= y1) {
-            var x = x0
-            while (x <= x1) {
-                val px = bmp.getPixel(x, y)
-                if (Color.red(px) > 145 && Color.green(px) < 55 && Color.blue(px) < 55) hits++
-                x += 6
-            }
-            y += 5
+    // ปรับขนาดภาพจับตามจอจริง (กดเริ่มตอนจอตั้ง แต่เกมเป็นจอนอน)
+    private fun matchScreenSize() {
+        val vd = virtualDisplay ?: return
+        val old = imageReader ?: return
+        try {
+            val manager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+            val display = manager.getDisplay(android.view.Display.DEFAULT_DISPLAY) ?: return
+            val m = android.util.DisplayMetrics()
+            @Suppress("DEPRECATION") display.getRealMetrics(m)
+            if (m.widthPixels == old.width && m.heightPixels == old.height) return
+            val next = ImageReader.newInstance(m.widthPixels, m.heightPixels, PixelFormat.RGBA_8888, 2)
+            vd.resize(m.widthPixels, m.heightPixels, m.densityDpi)
+            vd.surface = next.surface
+            imageReader = next
+            old.close()
+        } catch (e: Exception) {
+            AppState.debugLine = "ปรับขนาดจอไม่ได้: ${e.message}"
         }
-        return hits >= 12
-    }
-
-    private fun detectEnemyTarget(bmp: Bitmap, w: Int, h: Int): Boolean {
-        val x0 = (w * 0.14f).toInt().coerceIn(0, bmp.width - 1)
-        val x1 = (w * 0.86f).toInt().coerceIn(0, bmp.width - 1)
-        val y0 = (h * 0.16f).toInt().coerceIn(0, bmp.height - 1)
-        val y1 = (h * 0.76f).toInt().coerceIn(0, bmp.height - 1)
-        var total = 0; var sumX = 0L; var sumY = 0L
-        var y = y0
-        while (y <= y1) {
-            var rowRed = 0; var rowX = 0L
-            var x = x0
-            while (x <= x1) {
-                val px = bmp.getPixel(x, y)
-                if (Color.red(px) > 180 && Color.green(px) < 70 && Color.blue(px) < 70) {
-                    rowRed++; rowX += x
-                }
-                x += 4
-            }
-            if (rowRed >= 4) {
-                total += rowRed; sumX += rowX; sumY += y.toLong() * rowRed
-            }
-            y += 4
-        }
-        if (total >= 6) {
-            val tx = (sumX.toFloat() / total) / w
-            val ty = (sumY.toFloat() / total) / h
-            val dx = tx - 0.50f
-            val dy = ty - 0.50f
-            val dist = kotlin.math.sqrt(dx * dx + dy * dy)
-            AppState.enemyFound = true
-            AppState.enemyDist = dist
-            AppState.enemyDirX = if (dist > 0.01f) dx / dist else 0f
-            AppState.enemyDirY = if (dist > 0.01f) dy / dist else 0f
-            return true
-        }
-        AppState.enemyFound = false
-        AppState.enemyDist = 99f
-        AppState.enemyDirX = 0f
-        AppState.enemyDirY = 0f
-        return false
     }
 
     private fun releaseProjection() {
