@@ -138,6 +138,7 @@ class HelperAccessibilityService : AccessibilityService() {
                 if (!AppState.enemyFound) fightStartMs = 0L
                 if (AppState.enemyFound && now >= ignoreEnemyUntil) {
                     scanning = false
+                    MotionScan.cancel()
                     engageUntil = 0L
                     blindTaps = 0
                     nextScanMs = now + 1500L
@@ -172,6 +173,7 @@ class HelperAccessibilityService : AccessibilityService() {
                 val menuOpen = panelView?.visibility == View.VISIBLE
                 if (!menuOpen && now >= lootBlockedUntil && (AppState.lootGold || AppState.lootGear || AppState.lootPotions) && now - AppState.lastLootTriggerMs < 6000L) {
                     scanning = false
+                    MotionScan.cancel()
                     if (walkActive) { // หยุดเดินก่อน แล้วรอภาพนิ่ง
                         stopWalk()
                         lootReadyMs = now + 300L
@@ -202,18 +204,20 @@ class HelperAccessibilityService : AccessibilityService() {
                 if (scanning) {
                     if (MotionScan.done) {
                         scanning = false
-                        nextScanMs = now + 3500L
+                        nextScanMs = now + 2000L
                         if (MotionScan.found) {
                             setStatus("HP $hp% • เจอตัวขยับ แตะเข้าตี")
                             tapNormalized(MotionScan.x, MotionScan.y, 60L)
                             engageUntil = now + 1600L
                             nextScanMs = engageUntil
                             // แตะ 3 ครั้งแล้วไม่เจอหลอดเลือดเลย = น่าจะเป็นฉากที่ขยับ พักไว้ก่อน
-                            if (++blindTaps >= 3) { blindTaps = 0; nextScanMs = now + 12000L }
+                            if (++blindTaps >= 4) { blindTaps = 0; nextScanMs = now + 5000L }
                         } else blindTaps = 0
                     } else if (now > scanDeadline) {
                         scanning = false
-                        nextScanMs = now + 3500L
+                        MotionScan.cancel()
+                        setStatus("HP $hp% • สแกนไม่ทัน")
+                        nextScanMs = now + 2000L
                     }
                     handler.postDelayed(this, 100L)
                     return
@@ -222,7 +226,8 @@ class HelperAccessibilityService : AccessibilityService() {
                     stopWalk()
                     MotionScan.request(now + 350L) // รอกล้องนิ่งก่อน
                     scanning = true
-                    scanDeadline = now + 2000L
+                    scanDeadline = now + 4500L // เผื่อมือถือประมวลผลช้า
+                    setStatus("HP $hp% • หยุดมองหามอน")
                     handler.postDelayed(this, 100L)
                     return
                 }

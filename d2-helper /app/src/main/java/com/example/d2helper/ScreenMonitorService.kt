@@ -47,7 +47,7 @@ class ScreenMonitorService : Service() {
                 matchScreenSize()
                 grabAndAnalyze()
             }
-            handler.postDelayed(this, 200L)
+            handler.postDelayed(this, if (MotionScan.active) 80L else 200L)
         }
     }
 
@@ -176,7 +176,7 @@ class ScreenMonitorService : Service() {
             lastMapSummary = mapRes.blockedSummary
 
             val now = System.currentTimeMillis()
-            if (now - lastOcrMs >= 600L && thaiOcr.isIdle) {
+            if (now - lastOcrMs >= 600L && thaiOcr.isIdle && !MotionScan.active) { // ระหว่างหามอน งดอ่านป้าย
                 lastOcrMs = now
                 scanLoot(bmp, w, h, now)
             }
