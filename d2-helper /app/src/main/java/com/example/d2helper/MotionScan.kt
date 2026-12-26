@@ -85,6 +85,8 @@ object MotionScan {
         val ma = localMean(a)
         val mb = localMean(b)
         val moving = BooleanArray(COLS * ROWS)
+        // ระดับ 3 = 16 (ค่าที่ทดสอบกับคลิปจริง)
+        val threshold = floatArrayOf(22f, 19f, 16f, 13f, 11f)[AppState.sensitivity.coerceIn(1, 5) - 1]
         for (cy in 0 until ROWS) for (cx in 0 until COLS) {
             val fx = (cx + 0.5f) / COLS
             val fy = (cy + 0.5f) / ROWS
@@ -96,7 +98,7 @@ object MotionScan {
             var count = 0
             for (j in 0 until 4) for (i in 0 until 4) {
                 val k = (cy * 4 + j) * SW + cx * 4 + i
-                if (abs(a[k] - b[k] * (ma[k] + 4f) / (mb[k] + 4f)) > 16f) count++
+                if (abs(a[k] - b[k] * (ma[k] + 4f) / (mb[k] + 4f)) > threshold) count++
             }
             moving[cy * COLS + cx] = count >= 4
         }

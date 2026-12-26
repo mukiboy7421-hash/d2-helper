@@ -1,15 +1,10 @@
 package com.example.d2helper
 
 import android.content.Context
-import android.media.AudioManager
-import android.media.ToneGenerator
-import android.os.Handler
-import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
-import android.widget.Toast
 
-// สั่น + เสียง + ข้อความเตือน (เรื่องเดิมไม่เตือนซ้ำภายใน 60 วินาที)
+// แจ้งเตือนด้วยการสั่นอย่างเดียว (เรื่องเดิมไม่เตือนซ้ำภายใน 60 วินาที)
 object Alerts {
     private val last = HashMap<String, Long>()
 
@@ -17,26 +12,16 @@ object Alerts {
         val now = System.currentTimeMillis()
         if (now - (last[key] ?: 0L) < 60_000L) return
         last[key] = now
-        Stats.lastAlert = message
+        Stats.lastAlert = message // ดูได้ในเมนู ⚙ ว่าสั่นเพราะอะไร
         try {
             @Suppress("DEPRECATION")
             val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-            val pattern = longArrayOf(0, 400, 200, 400, 200, 400)
             if (android.os.Build.VERSION.SDK_INT >= 26) {
-                vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
+                vibrator.vibrate(VibrationEffect.createOneShot(600L, VibrationEffect.DEFAULT_AMPLITUDE))
             } else {
-                @Suppress("DEPRECATION") vibrator.vibrate(pattern, -1)
+                @Suppress("DEPRECATION") vibrator.vibrate(600L)
             }
         } catch (_: Exception) {
-        }
-        Handler(Looper.getMainLooper()).post {
-            try {
-                val tone = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 100)
-                tone.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 900)
-                Handler(Looper.getMainLooper()).postDelayed({ tone.release() }, 1200L)
-            } catch (_: Exception) {
-            }
-            Toast.makeText(context.applicationContext, message, Toast.LENGTH_LONG).show()
         }
     }
 }

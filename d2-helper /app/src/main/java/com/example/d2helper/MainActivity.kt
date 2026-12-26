@@ -8,6 +8,7 @@ import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
+import android.widget.SeekBar
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
@@ -113,6 +114,18 @@ class MainActivity : AppCompatActivity() {
         settings.addView(bossInput)
         root.addView(settings)
 
+        val tune = card()
+        tune.addView(label("ปรับค่าบอท (มีผลทันที)", 14f, GOLD, true))
+        val range = slider(tune, "ระยะเริ่มตี", 20, 60, AppState.attackRange, "%") { AppState.attackRange = it }
+        val scan = slider(tune, "หามอนที่ขยับทุก", 1, 8, AppState.scanSeconds, " วินาที") { AppState.scanSeconds = it }
+        val sens = slider(tune, "ความไวการจับมอน", 1, 5, AppState.sensitivity, "") { AppState.sensitivity = it }
+        tune.addView(actionButton("คืนค่าเดิม", BG, GRAY) {
+            range.progress = 45 - 20
+            scan.progress = 2 - 1
+            sens.progress = 3 - 1
+        })
+        root.addView(tune)
+
         root.addView(actionButton("1  เปิดสิทธิ์แสดงทับแอปอื่น", CARD, WHITE) {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         })
@@ -143,6 +156,32 @@ class MainActivity : AppCompatActivity() {
 
         setContentView(scroll)
         refreshStatus()
+    }
+
+    private fun slider(
+        parent: LinearLayout, name: String, min: Int, max: Int, value: Int, unit: String,
+        set: (Int) -> Unit
+    ): SeekBar {
+        val title = label("$name: $value$unit", 13f, WHITE, false).apply { setPadding(0, dp(10), 0, 0) }
+        val bar = SeekBar(this).apply {
+            this.max = max - min
+            progress = value - min
+            progressTintList = ColorStateList.valueOf(Color.parseColor(GOLD))
+            thumbTintList = ColorStateList.valueOf(Color.parseColor(GOLD))
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, progress: Int, fromUser: Boolean) {
+                    val v = progress + min
+                    set(v)
+                    title.text = "$name: $v$unit"
+                    AppState.savePrefs(this@MainActivity)
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }
+        parent.addView(title)
+        parent.addView(bar)
+        return bar
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()

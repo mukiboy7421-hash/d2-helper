@@ -144,7 +144,7 @@ class HelperAccessibilityService : AccessibilityService() {
                     AppState.isRunning = false
                     updateToggleUi()
                     setStatus("⚠ การจับภาพหยุด กลับเข้าแอปแล้วกดปุ่ม 3 ใหม่")
-                    android.widget.Toast.makeText(this@HelperAccessibilityService, "การจับภาพหยุด: กลับเข้าแอป D2 Helper แล้วกดปุ่ม 3 ใหม่", android.widget.Toast.LENGTH_LONG).show()
+                    Alerts.fire(this@HelperAccessibilityService, "capture", "⚠ การจับภาพหยุด กดปุ่ม 3 ใหม่")
                     handler.postDelayed(this, 300L)
                     return
                 }
@@ -189,7 +189,7 @@ class HelperAccessibilityService : AccessibilityService() {
                     }
                     // ถ้าปุ่มตีกลายเป็นปุ่มเก็บของ และไม่ได้เปิด "ของ" ห้ามกด (ไม่งั้นจะเก็บของมั่ว)
                     val canAttack = AppState.attackIsSword || AppState.lootGear
-                    if (AppState.enemyDist <= 0.45f && canAttack) {
+                    if (AppState.enemyDist <= AppState.attackRange / 100f && canAttack) {
                         walkActive = false
                         setStatus("HP $hp% • ตีมอน")
                         tapNormalized(ATTACK_BTN_X, ATTACK_BTN_Y, 60L)
@@ -241,7 +241,7 @@ class HelperAccessibilityService : AccessibilityService() {
                 if (scanning) {
                     if (MotionScan.done) {
                         scanning = false
-                        nextScanMs = now + 2000L
+                        nextScanMs = now + AppState.scanSeconds * 1000L
                         if (MotionScan.found) {
                             setStatus("HP $hp% • เจอตัวขยับ แตะเข้าตี")
                             tapNormalized(MotionScan.x, MotionScan.y, 60L)
@@ -254,7 +254,7 @@ class HelperAccessibilityService : AccessibilityService() {
                         scanning = false
                         MotionScan.cancel()
                         setStatus("HP $hp% • สแกนไม่ทัน")
-                        nextScanMs = now + 2000L
+                        nextScanMs = now + AppState.scanSeconds * 1000L
                     }
                     handler.postDelayed(this, 100L)
                     return
