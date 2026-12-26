@@ -90,6 +90,8 @@ object MotionScan {
             val fy = (cy + 0.5f) / ROWS
             if (fx < 0.06f || fx > 0.90f || fy < 0.07f || fy > 0.74f) continue // ขอบและแถบล่าง
             if (fx > 0.83f && fy > 0.27f) continue                            // ปุ่มด้านขวา
+            if (fx > 0.76f && fy > 0.50f) continue // ปุ่ม ✎ แก้ไข เป้าเล็ง และปุ่มสกิล
+            if (fx < 0.42f && fy < 0.17f) continue // แถบลอยของบอทและปุ่มเมนู
             if (fx > 0.44f && fx < 0.56f && fy > 0.32f && fy < 0.58f) continue // ตัวละครกับธง
             var count = 0
             for (j in 0 until 4) for (i in 0 until 4) {
