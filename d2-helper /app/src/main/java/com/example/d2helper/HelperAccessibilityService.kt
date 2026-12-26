@@ -217,10 +217,13 @@ class HelperAccessibilityService : AccessibilityService() {
                 if (!menuOpen && now >= lootBlockedUntil && (AppState.lootGold || AppState.lootGear || AppState.lootPotions) && now - AppState.lastLootTriggerMs < 6000L) {
                     scanning = false
                     MotionScan.cancel()
-                    if (walkActive) { // หยุดเดินก่อน แล้วรอภาพนิ่ง
-                        stopWalk()
-                        lootReadyMs = now + 300L
+                    // ตัวละครยังเดินอยู่ (จอย หรือเดินไปหาจุดที่แตะ) ต้องหยุดก่อน ไม่งั้นตำแหน่งป้ายเลื่อน
+                    if (walkActive || now < engageUntil) {
+                        if (walkActive) stopWalk() else quickTap(jx, jy, 30L)
+                        engageUntil = 0L
+                        lootReadyMs = now + 500L
                     }
+                    nextScanMs = maxOf(nextScanMs, now + 1500L) // เก็บของให้เสร็จก่อนค่อยหามอน
                     if (LabelFinder.seenMs < lootReadyMs) {
                         handler.postDelayed(this, 150L) // รอภาพใหม่หลังตัวละครหยุด
                         return
@@ -271,7 +274,7 @@ class HelperAccessibilityService : AccessibilityService() {
                             setStatus("HP $hp% • เจอตัวขยับ แตะเข้าตี")
                             tapNormalized(MotionScan.x, MotionScan.y, 60L)
                             engageUntil = now + 1600L
-                            nextScanMs = engageUntil
+                            nextScanMs = engageUntil + 1000L // เว้นช่วงให้อ่านป้ายของ
                             // แตะ 3 ครั้งแล้วไม่เจอหลอดเลือดเลย = น่าจะเป็นฉากที่ขยับ พักไว้ก่อน
                             if (++blindTaps >= 4) { blindTaps = 0; nextScanMs = now + 5000L }
                         } else blindTaps = 0

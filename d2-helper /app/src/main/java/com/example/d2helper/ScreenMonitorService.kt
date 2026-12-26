@@ -177,7 +177,8 @@ class ScreenMonitorService : Service() {
             lastMapSummary = mapRes.blockedSummary
 
             val now = System.currentTimeMillis()
-            if (now - lastOcrMs >= 600L && thaiOcr.isIdle && !MotionScan.active) { // ระหว่างหามอน งดอ่านป้าย
+            // ระหว่างหามอนอ่านป้ายห่างขึ้น (ไม่งดเลย ไม่งั้นพลาดทอง)
+            if (now - lastOcrMs >= (if (MotionScan.active) 1500L else 600L) && thaiOcr.isIdle) {
                 lastOcrMs = now
                 if (AppState.bossNames.isNotBlank() && now - lastBossMs >= 2000L) {
                     lastBossMs = now
