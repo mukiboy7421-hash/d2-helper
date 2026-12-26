@@ -15,6 +15,16 @@ android {
         versionName = "3.2"
     }
 
+    // ใช้กุญแจเดิมทุก Build จะได้ลงแอปทับได้โดยไม่ต้องลบ
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
