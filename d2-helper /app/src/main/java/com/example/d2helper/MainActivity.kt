@@ -54,6 +54,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+    private var bossInput: EditText? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         MonsterDatabase.load(this)
@@ -99,6 +101,16 @@ class MainActivity : AppCompatActivity() {
             buttonTintList = ColorStateList.valueOf(Color.parseColor(GOLD))
         }
         settings.addView(cbMap)
+        settings.addView(label("ชื่อมอนที่ให้เตือน (คั่นด้วย , ตามที่ขึ้นแถบบนจอ)", 13f, GRAY, false))
+        bossInput = EditText(this).apply {
+            setText(AppState.bossNames)
+            hint = "เช่น Rakanishu, Bishibosh"
+            setTextColor(Color.parseColor(WHITE))
+            setHintTextColor(Color.parseColor(GRAY))
+            textSize = 16f
+            backgroundTintList = ColorStateList.valueOf(Color.parseColor(GOLD))
+        }
+        settings.addView(bossInput)
         root.addView(settings)
 
         root.addView(actionButton("1  เปิดสิทธิ์แสดงทับแอปอื่น", CARD, WHITE) {
@@ -183,6 +195,7 @@ class MainActivity : AppCompatActivity() {
     private fun saveInputs(hpInput: EditText, cbMap: CheckBox) {
         AppState.hpThreshold = hpInput.text.toString().toIntOrNull()?.coerceIn(10, 95) ?: 60
         AppState.autoMapOcrEnabled = cbMap.isChecked
+        AppState.bossNames = bossInput?.text?.toString() ?: AppState.bossNames
         AppState.savePrefs(this)
     }
 

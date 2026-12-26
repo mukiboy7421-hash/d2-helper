@@ -53,6 +53,7 @@ class HelperAccessibilityService : AccessibilityService() {
     private var panelView: LinearLayout? = null
     private var toggleBtn: TextView? = null
     private var statusText: TextView? = null
+    private var statsText: TextView? = null
     private var debugText: TextView? = null
 
     private var botMode = BotMode.WALKING
@@ -103,6 +104,8 @@ class HelperAccessibilityService : AccessibilityService() {
         override fun run() {
             try {
                 debugText?.text = AppState.debugLine
+                Stats.tick(AppState.isRunning)
+                statsText?.text = Stats.text()
                 if (!AppState.isRunning) { stopWalk(); updateToggleUi(); handler.postDelayed(this, 300L); return }
                 if (AppState.captureLost) {
                     // ไม่มีภาพ = บอทตาบอด ห้ามเดินต่อ
@@ -120,6 +123,7 @@ class HelperAccessibilityService : AccessibilityService() {
                 val hp = AppState.lastHpPercent
                 if (hp in 1 until AppState.hpThreshold && now - lastPotionMs >= AppState.potionCooldownMs) {
                     lastPotionMs = now
+                    Stats.potion()
                     walkActive = false // การแตะจะยกนิ้วจากจอย เดินใหม่รอบถัดไป
                     // สลับกดขวดยา 4 ช่อง เผื่อช่องใดหมด
                     tapNormalized(POTION_BTN_X + 0.06f * potionSlot, POTION_BTN_Y, 60L)
@@ -184,6 +188,7 @@ class HelperAccessibilityService : AccessibilityService() {
                     }
                     setStatus("เก็บ: ${AppState.lootTriggerReason}")
                     tapNormalized(LabelFinder.x, LabelFinder.y, 60L)
+                    Stats.goldTapped(AppState.lootTriggerReason)
                     lootReadyMs = now + 900L
                     AppState.lastLootTriggerMs = 0L // รอเจอใหม่จากภาพถัดไป
                     if (lastLootName != AppState.lootTriggerReason) { lastLootName = AppState.lootTriggerReason; lootTries = 0 }
@@ -539,6 +544,8 @@ class HelperAccessibilityService : AccessibilityService() {
                     setPadding(dp(2), dp(4), 0, dp(2))
                 }
                 debugText = dbg; panel.addView(dbg)
+                val stats = TextView(ctx).apply { textSize = 11f; setTextColor(Color.parseColor("#FFD54F")) }
+                statsText = stats; panel.addView(stats)
 
                 panel.addView(sec(ctx, "ปุ่ม \"ของ\" จะเก็บสีเหล่านี้"))
                 val r1 = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }

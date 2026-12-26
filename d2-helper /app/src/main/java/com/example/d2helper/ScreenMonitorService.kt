@@ -39,6 +39,7 @@ class ScreenMonitorService : Service() {
     private var virtualDisplay: VirtualDisplay? = null
     private var lastOcrMs = 0L
     private var bagFullUntilMs = 0L
+    private var lastBossMs = 0L
     private var lastMapSummary = "-"
 
     private val captureLoop = object : Runnable {
@@ -178,7 +179,12 @@ class ScreenMonitorService : Service() {
             val now = System.currentTimeMillis()
             if (now - lastOcrMs >= 600L && thaiOcr.isIdle && !MotionScan.active) { // ระหว่างหามอน งดอ่านป้าย
                 lastOcrMs = now
-                scanLoot(bmp, w, h, now)
+                if (AppState.bossNames.isNotBlank() && now - lastBossMs >= 2000L) {
+                    lastBossMs = now
+                    scanBossName(bmp, w, h)
+                } else {
+                    scanLoot(bmp, w, h, now)
+                }
             }
         } catch (_: Exception) {
         } finally {
@@ -191,12 +197,19 @@ class ScreenMonitorService : Service() {
         if (LabelFinder.bagFullShown(bmp, w, h)) bagFullUntilMs = frameMs + 60_000L
         val bagFull = frameMs < bagFullUntilMs
         if (bagFull) AppState.debugLine = "CAP:ON | กระเป๋าเต็ม เก็บเฉพาะทอง"
-        if (!AppState.lootGold && !AppState.lootGear && !AppState.lootPotions) return
         val goldOnly = !AppState.lootGear && !AppState.lootPotions
+        val all = LabelFinder.find(bmp, w, h)
+        // ป้ายทอง(Unique)/เขียว(Set) อ่านก่อนเสมอ เพื่อเตือน
+        val rare = all.filter {
+            (it.color == 3 || it.color == 4) && it.height >= h * 0.02f && it.width >= w * 0.035f
+        }.take(2)
+        val lootOn = AppState.lootGold || AppState.lootGear || AppState.lootPotions
         // อ่านได้ถึง 12 ป้าย เผื่อของกองซ้อนกัน
-        val labels = LabelFinder.find(bmp, w, h)
+        val loot = if (!lootOn) emptyList() else all
             .filter { !goldOnly || it.width <= w * 0.078f } // ป้ายทองสั้น อ่านน้อยลง = เร็วขึ้น
+            .filter { it !in rare }
             .take(12)
+        val labels = rare + loot
         if (labels.isEmpty()) return
         val crops = labels.map {
             val left = (it.left - 4).coerceAtLeast(0)
@@ -206,6 +219,13 @@ class ScreenMonitorService : Service() {
             Bitmap.createBitmap(bmp, left, top, cw, ch).copy(Bitmap.Config.ARGB_8888, false)
         }
         thaiOcr.recognizeLabelsAsync(crops, { i, text -> pickReason(labels[i], text, bagFull) != null }) { texts ->
+            for ((label, text) in rare.zip(texts)) {
+                val t = text.replace(" ", "")
+                if (t.count { it.isLetter() } >= 4 && !t.contains("ทอง")) {
+                    val kind = if (label.color == 4) "ของเขียว (Set)" else "ของทอง (Unique)"
+                    Alerts.fire(this, "rare$t", "⭐ เจอ$kind: ${text.take(30)}")
+                }
+            }
             for ((label, text) in labels.zip(texts)) {
                 val reason = pickReason(label, text, bagFull) ?: continue
                 LabelFinder.x = (label.left + label.width / 2f) / w
@@ -216,6 +236,19 @@ class ScreenMonitorService : Service() {
                 break
             }
             AppState.debugLine = "CAP:ON | ${if (bagFull) "กระเป๋าเต็ม " else ""}ป้าย: ${texts.joinToString(",").take(30)} | $lastMapSummary"
+        }
+    }
+
+    // อ่านแถบชื่อมอนด้านบนจอ ถ้าตรงกับชื่อที่ตั้งไว้ให้เตือน
+    private fun scanBossName(bmp: Bitmap, w: Int, h: Int) {
+        val crop = Bitmap.createBitmap(bmp, (w * 0.36f).toInt(), (h * 0.02f).toInt(), (w * 0.28f).toInt(), (h * 0.05f).toInt())
+            .copy(Bitmap.Config.ARGB_8888, false)
+        thaiOcr.recognizeLabelsAsync(listOf(crop), { _, _ -> false }) { texts ->
+            val seen = texts.firstOrNull()?.replace(" ", "")?.lowercase() ?: ""
+            val hit = AppState.bossNames.split(",")
+                .map { it.replace(" ", "").lowercase() }
+                .firstOrNull { it.length >= 3 && seen.contains(it) }
+            if (hit != null) Alerts.fire(this, "boss$hit", "👹 เจอมอนที่ตั้งไว้: ${texts.first().take(30)}")
         }
     }
 

@@ -73,6 +73,7 @@ object AppState {
     @Volatile var autoMapOcrEnabled = true
     @Volatile var walkDir = 0 // 0=อัตโนมัติ(หลบกำแพง), 1=ขวา, 2=ลง, 3=ซ้าย, 4=ขึ้น
 
+    @Volatile var bossNames = "" // ชื่อมอนที่ให้เตือน คั่นด้วย ,
     @Volatile var lootGear = false // ปุ่ม "ของ" บนแถบลอย
     @Volatile var attackIsSword = true
 
@@ -93,6 +94,7 @@ object AppState {
         hpThreshold = p.getInt("hp", 60).coerceIn(10, 95)
         autoMapOcrEnabled = p.getBoolean("autoMap", true)
         walkDir = p.getInt("walkDir", 0).coerceIn(0, 4)
+        bossNames = p.getString("boss", "") ?: ""
         lootGear = p.getBoolean("bGear", false)
         lootGold = p.getBoolean("bGold", true)
         lootPotions = p.getBoolean("bPot", false)
@@ -107,7 +109,7 @@ object AppState {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .putString("area", currentAreaId).putInt("hp", hpThreshold)
             .putBoolean("autoMap", autoMapOcrEnabled).putInt("walkDir", walkDir)
-            .putBoolean("bGear", lootGear).putBoolean("bGold", lootGold).putBoolean("bPot", lootPotions).putBoolean("lItem", lootItems)
+            .putString("boss", bossNames).putBoolean("bGear", lootGear).putBoolean("bGold", lootGold).putBoolean("bPot", lootPotions).putBoolean("lItem", lootItems)
             .putBoolean("lBlue", lootMagicBlue).putBoolean("lYel", lootRareYellow)
             .putBoolean("lUniq", lootUniqueGold).putBoolean("lSet", lootSetGreen).apply()
     }
