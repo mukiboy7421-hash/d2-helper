@@ -50,7 +50,39 @@ class HelperAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private var wm: WindowManager? = null
     private var overlayRoot: LinearLayout? = null
-    private var panelView: LinearLayout? = null
+    private var panelView: View? = null
+    private var barView: View? = null
+    private var bubbleView: TextView? = null
+    private val autoFold = Runnable {
+        if (AppState.isRunning && panelView?.visibility != View.VISIBLE) setFolded(true)
+    }
+
+    // พับ = เหลือปุ่มกลมเล็ก ๆ, กาง = แถบเต็ม
+    private fun setFolded(folded: Boolean) {
+        handler.removeCallbacks(autoFold)
+        barView?.visibility = if (folded) View.GONE else View.VISIBLE
+        bubbleView?.visibility = if (folded) View.VISIBLE else View.GONE
+        if (folded) panelView?.visibility = View.GONE
+        else handler.postDelayed(autoFold, 6000L) // บอททำงานอยู่ พับเองใน 6 วิ
+        updateBubble()
+    }
+
+    private fun updateBubble() {
+        val bubble = bubbleView ?: return
+        val running = AppState.isRunning
+        val label = if (running) "■" else "D2"
+        if (bubble.text.toString() == label) return
+        bubble.text = label
+        bubble.alpha = if (running) 0.6f else 0.95f
+        bubble.background = framed(if (running) "#E65100" else "#14161C", 23)
+    }
+
+    // พื้นสีเข้มขอบทอง
+    private fun framed(fill: String, radius: Int) = android.graphics.drawable.GradientDrawable().apply {
+        setColor(Color.parseColor(fill))
+        cornerRadius = dp(radius).toFloat()
+        setStroke(dp(1), Color.parseColor("#D4A24C"))
+    }
     private var toggleBtn: TextView? = null
     private var statusText: TextView? = null
     private var statsText: TextView? = null
@@ -440,10 +472,11 @@ class HelperAccessibilityService : AccessibilityService() {
     }
     private fun sec(ctx: ContextThemeWrapper, t: String) = TextView(ctx).apply {
         text = t; textSize = 11f; typeface = Typeface.DEFAULT_BOLD
-        setTextColor(Color.parseColor("#90CAF9"))
+        setTextColor(Color.parseColor("#D4A24C"))
         setPadding(dp(2), dp(6), 0, dp(2))
     }
     private fun updateToggleUi() {
+        handler.post { updateBubble() }
         handler.post {
             val r = AppState.isRunning
             toggleBtn?.apply {
@@ -470,7 +503,7 @@ class HelperAccessibilityService : AccessibilityService() {
                 val bar = LinearLayout(ctx).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    background = pill("#E61C1F26", 24)
+                    background = framed("#F20B0C10", 24)
                     setPadding(dp(6), dp(5), dp(6), dp(5))
                 }
 
@@ -488,7 +521,7 @@ class HelperAccessibilityService : AccessibilityService() {
                 }
                 val btnMenu = TextView(ctx).apply {
                     text = "⚙"; textSize = 17f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-                    background = pill("#455A64", 10)
+                    background = framed("#171920", 10)
                     layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { rightMargin = dp(6) }
                     setOnClickListener {
                         val pv = panelView ?: return@setOnClickListener
@@ -500,6 +533,13 @@ class HelperAccessibilityService : AccessibilityService() {
                     background = pill("#B71C1C", 10)
                     layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
                     setOnClickListener { AppState.isRunning = false; hideOverlay() }
+                }
+                val btnFold = TextView(ctx).apply {
+                    text = "—"; textSize = 16f; typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(Color.parseColor("#D4A24C")); gravity = Gravity.CENTER
+                    background = framed("#171920", 10)
+                    layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { rightMargin = dp(6) }
+                    setOnClickListener { setFolded(true) }
                 }
                 // ปุ่มเก็บของแยก 3 ปุ่มบนแถบลอย (สีทอง = เปิด, สีเทา = ปิด)
                 fun toggle(name: String, get: () -> Boolean, set: (Boolean) -> Unit) = TextView(ctx).apply {
@@ -521,20 +561,25 @@ class HelperAccessibilityService : AccessibilityService() {
                 val btnGold = toggle("เงิน", { AppState.lootGold }, { AppState.lootGold = it })
                 val btnGear = toggle("ของ", { AppState.lootGear }, { AppState.lootGear = it })
                 val btnPot = toggle("ยา", { AppState.lootPotions }, { AppState.lootPotions = it })
-                bar.addView(btnStart); bar.addView(ver); bar.addView(btnGold); bar.addView(btnGear); bar.addView(btnPot); bar.addView(btnMenu); bar.addView(btnClose)
+                bar.addView(btnStart); bar.addView(ver); bar.addView(btnGold); bar.addView(btnGear); bar.addView(btnPot); bar.addView(btnMenu); bar.addView(btnFold); bar.addView(btnClose)
 
                 val panel = LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL
-                    background = pill("#F2181C24", 12)
+                    background = framed("#F20F1117", 14)
                     setPadding(dp(12), dp(10), dp(12), dp(10))
-                    visibility = View.GONE
-                    layoutParams = LinearLayout.LayoutParams(dp(255), LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) }
                 }
-                panelView = panel
+                // เลื่อนได้ เผื่อเมนูยาวเกินจอแนวนอน
+                val scroller = android.widget.ScrollView(ctx).apply {
+                    visibility = View.GONE
+                    addView(panel)
+                    val screenShort = minOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels)
+                    layoutParams = LinearLayout.LayoutParams(dp(270), screenShort - dp(90)).apply { topMargin = dp(6) }
+                }
+                panelView = scroller
                 val st = TextView(ctx).apply {
                     text = AppState.lastStatus; textSize = 12f; typeface = Typeface.DEFAULT_BOLD
                     setTextColor(Color.parseColor("#FFD54F"))
-                    background = pill("#253042", 8)
+                    background = pill("#1D1F27", 8)
                     setPadding(dp(8), dp(5), dp(8), dp(5))
                 }
                 statusText = st; panel.addView(st)
@@ -583,7 +628,16 @@ class HelperAccessibilityService : AccessibilityService() {
                     }
                 })
 
-                root.addView(bar); root.addView(panel)
+                val bubble = TextView(ctx).apply {
+                    textSize = 15f; typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(Color.parseColor("#F5D089")); gravity = Gravity.CENTER; includeFontPadding = false
+                    layoutParams = LinearLayout.LayoutParams(dp(46), dp(46))
+                    visibility = View.GONE
+                }
+                bubbleView = bubble
+                barView = bar
+                updateBubble()
+                root.addView(bubble); root.addView(bar); root.addView(scroller)
 
                 val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
                     WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -595,7 +649,7 @@ class HelperAccessibilityService : AccessibilityService() {
                     type,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                     PixelFormat.TRANSLUCENT
-                ).apply { gravity = Gravity.TOP or Gravity.START; x = dp(12); y = dp(8) }
+                ).apply { gravity = Gravity.TOP or Gravity.START; x = dp(70); y = dp(8) }
 
                 var ix = 0; var iy = 0; var tx = 0f; var ty = 0f; var dragged = false
                 val dragListener = View.OnTouchListener { v, ev ->
@@ -620,6 +674,9 @@ class HelperAccessibilityService : AccessibilityService() {
                                     setStatus("หยุดชั่วคราว")
                                 }
                                 updateToggleUi()
+                                if (AppState.isRunning) setFolded(true) // เริ่มแล้วพับให้เอง
+                            } else if (!dragged && v === bubble) {
+                                setFolded(false)
                             }
                             true
                         }
@@ -628,6 +685,7 @@ class HelperAccessibilityService : AccessibilityService() {
                 }
                 btnStart.setOnTouchListener(dragListener)
                 bar.setOnTouchListener(dragListener)
+                bubble.setOnTouchListener(dragListener)
 
                 try {
                     m.addView(root, params)
@@ -645,7 +703,8 @@ class HelperAccessibilityService : AccessibilityService() {
     fun hideOverlay() {
         handler.post {
             try { overlayRoot?.let { wm?.removeView(it) } } catch (_: Exception) {}
-            overlayRoot = null; panelView = null; toggleBtn = null; statusText = null; debugText = null
+            handler.removeCallbacks(autoFold)
+            overlayRoot = null; panelView = null; barView = null; bubbleView = null; toggleBtn = null; statusText = null; debugText = null
         }
     }
 }
