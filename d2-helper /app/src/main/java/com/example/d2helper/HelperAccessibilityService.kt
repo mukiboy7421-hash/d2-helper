@@ -82,6 +82,11 @@ class HelperAccessibilityService : AccessibilityService() {
     private var mapBefore = BooleanArray(0)
     private var lastStuckMs = 0L
     private var walkActive = false
+    private var scanning = false
+    private var scanDeadline = 0L
+    private var nextScanMs = 0L
+    private var engageUntil = 0L
+    private var blindTaps = 0
     private var walkGeneration = 0
     private var walkX = 0f
     private var walkY = 0f
@@ -132,6 +137,10 @@ class HelperAccessibilityService : AccessibilityService() {
                 // เจอมอน (เห็นหลอดเลือด) ค่อยหยุดเดินแล้วตี
                 if (!AppState.enemyFound) fightStartMs = 0L
                 if (AppState.enemyFound && now >= ignoreEnemyUntil) {
+                    scanning = false
+                    engageUntil = 0L
+                    blindTaps = 0
+                    nextScanMs = now + 1500L
                     if (fightStartMs == 0L) fightStartMs = now
                     // ตีนานเกินไปโดยมอนไม่ตาย (อาจอยู่หลังกำแพง) ให้เดินหนีไปก่อน
                     if (now - fightStartMs > 10000L) {
@@ -162,6 +171,7 @@ class HelperAccessibilityService : AccessibilityService() {
                 // เก็บของ: แตะที่ป้ายชื่อโดยตรง (ไม่ทำตอนเปิดเมนูบอทอยู่)
                 val menuOpen = panelView?.visibility == View.VISIBLE
                 if (!menuOpen && now >= lootBlockedUntil && (AppState.lootGold || AppState.lootGear || AppState.lootPotions) && now - AppState.lastLootTriggerMs < 6000L) {
+                    scanning = false
                     if (walkActive) { // หยุดเดินก่อน แล้วรอภาพนิ่ง
                         stopWalk()
                         lootReadyMs = now + 300L
@@ -184,6 +194,36 @@ class HelperAccessibilityService : AccessibilityService() {
                 if (!AppState.walkAndAttack) {
                     setStatus("HP $hp% • รอมอนใกล้ตัว")
                     handler.postDelayed(this, 250L)
+                    return
+                }
+
+                // หลังแตะมอน รอให้ตัวละครเดินไปตีก่อน
+                if (now < engageUntil) { handler.postDelayed(this, 150L); return }
+                if (scanning) {
+                    if (MotionScan.done) {
+                        scanning = false
+                        nextScanMs = now + 3500L
+                        if (MotionScan.found) {
+                            setStatus("HP $hp% • เจอตัวขยับ แตะเข้าตี")
+                            tapNormalized(MotionScan.x, MotionScan.y, 60L)
+                            engageUntil = now + 1600L
+                            nextScanMs = engageUntil
+                            // แตะ 3 ครั้งแล้วไม่เจอหลอดเลือดเลย = น่าจะเป็นฉากที่ขยับ พักไว้ก่อน
+                            if (++blindTaps >= 3) { blindTaps = 0; nextScanMs = now + 12000L }
+                        } else blindTaps = 0
+                    } else if (now > scanDeadline) {
+                        scanning = false
+                        nextScanMs = now + 3500L
+                    }
+                    handler.postDelayed(this, 100L)
+                    return
+                }
+                if (now >= nextScanMs && panelView?.visibility != View.VISIBLE) {
+                    stopWalk()
+                    MotionScan.request(now + 350L) // รอกล้องนิ่งก่อน
+                    scanning = true
+                    scanDeadline = now + 2000L
+                    handler.postDelayed(this, 100L)
                     return
                 }
 

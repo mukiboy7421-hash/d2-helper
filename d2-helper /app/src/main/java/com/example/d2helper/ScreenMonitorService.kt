@@ -166,6 +166,7 @@ class ScreenMonitorService : Service() {
             Vision.findMonster(bmp, w, h)
             Vision.updateMotion(bmp, w, h)
             Vision.updateMap(bmp, w, h)
+            MotionScan.feed(bmp, w, h, System.currentTimeMillis())
             AppState.attackIsSword = Vision.isSwordButton(bmp, w, h)
             AppState.enemyBarVisible = AppState.enemyFound
 
