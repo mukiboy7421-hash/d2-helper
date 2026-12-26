@@ -115,6 +115,13 @@ class HelperAccessibilityService : AccessibilityService() {
     private var mapBefore = BooleanArray(0)
     private var lastStuckMs = 0L
     private var walkActive = false
+    private var watchMap = BooleanArray(0)
+    private var watchMs = 0L
+    private var escapeUntil = 0L
+    private var lastEscapeMs = 0L
+    private var escapeStep = 0
+    private var escapeBase = 0
+    private var lastSteerMs = 0L
     private var scanning = false
     private var scanDeadline = 0L
     private var nextScanMs = 0L
@@ -236,6 +243,24 @@ class HelperAccessibilityService : AccessibilityService() {
                     return
                 }
 
+                // ตัวกันติด: ทุก 3 วิ ถ้ามินิแมพไม่เปลี่ยนเลย บังคับเดินออก ไม่ให้ระบบอื่นมาแทรก
+                if (now < escapeUntil) {
+                    setStatus("HP $hp% • ติด กำลังเดินออก")
+                    handler.postDelayed(this, 150L)
+                    return
+                }
+                if (now - watchMs >= 3000L) {
+                    val fresh = now - watchMs < 6000L // ถ้าเพิ่งสู้/เก็บของมา ไม่เอาภาพเก่ามาตัดสิน
+                    val same = Vision.mapUnchanged(watchMap, Vision.mapSignature)
+                    watchMap = Vision.mapSignature
+                    watchMs = now
+                    if (fresh && same == true && AppState.walkDir == 0) {
+                        escape(now, jx, jy, r)
+                        handler.postDelayed(this, 150L)
+                        return
+                    }
+                }
+
                 // หลังแตะมอน รอให้ตัวละครเดินไปตีก่อน
                 if (now < engageUntil) { handler.postDelayed(this, 150L); return }
                 if (scanning) {
@@ -283,13 +308,15 @@ class HelperAccessibilityService : AccessibilityService() {
 
                 var d = chooseWalkDirection(now)
                 // มีกำแพงอยู่ข้างหน้าบนมินิแมพ: เบนออกก่อนชน
-                if (AppState.walkDir == 0 && Vision.wallAhead(d)) {
+                // เบนหลบได้ไม่ถี่กว่า 1.2 วิ กันสลับทิศไปมาอยู่กับที่
+                if (AppState.walkDir == 0 && now - lastSteerMs > 1200L && Vision.wallAhead(d)) {
+                    lastSteerMs = now
                     val side = if (badDirs.size % 2 == 0) 1 else 7
                     d = intArrayOf(side, 8 - side, side * 2 % 8, (8 - side) * 2 % 8, 3, 5, 4)
                         .map { (d + it) % 8 }
                         .firstOrNull { !Vision.wallAhead(it) && it !in badDirs } ?: d
                 }
-                if (d != dirIdx % 8 || !walkActive) headingSinceMs = now
+                if (d != dirIdx % 8) headingSinceMs = now // หยุดแล้วเดินต่อทิศเดิม ไม่นับใหม่
                 if (!walkActive || d != dirIdx % 8) {
                     mapBefore = Vision.mapSignature
                     Vision.resetMotion()
@@ -307,6 +334,32 @@ class HelperAccessibilityService : AccessibilityService() {
                 handler.postDelayed(this, 400L)
             }
         }
+    }
+
+    // เดินออกจากจุดติด: ถอยหลังก่อน ถ้ายังติดอีกลองมุมอื่นทีละมุม
+    private fun escape(now: Long, jx: Float, jy: Float, r: Float) {
+        if (now - lastEscapeMs > 15000L) {
+            escapeStep = 0
+            escapeBase = dirIdx % 8
+        }
+        lastEscapeMs = now
+        val offsets = intArrayOf(4, 3, 5, 2, 6, 1, 7)
+        val d = (escapeBase + offsets[escapeStep % offsets.size]) % 8
+        escapeStep++
+        dirIdx = d
+        headingSinceMs = now
+        stuckCount = 0
+        escapeUntil = now + 1800L
+        nextScanMs = escapeUntil + 1500L
+        lastSteerMs = escapeUntil
+        scanning = false
+        engageUntil = 0L
+        MotionScan.cancel()
+        val (dx, dy) = patrolDirs[d]
+        walkX = jx + dx * r
+        walkY = jy + dy * r
+        walkActive = false
+        startWalk(jx, jy) // ท่ากดจอยใหม่ เผื่อท่าเดิมค้าง
     }
 
     // เดินทิศเดิมไปเรื่อย ๆ เปลี่ยนเมื่อติด
