@@ -276,9 +276,9 @@ class HelperAccessibilityService : AccessibilityService() {
                             tapNormalized(MotionScan.x, MotionScan.y, 60L)
                             engageUntil = now + 1600L
                             nextScanMs = engageUntil + 1000L // เว้นช่วงให้อ่านป้ายของ
-                            // แตะ 3 ครั้งแล้วไม่เจอหลอดเลือดเลย = น่าจะเป็นฉากที่ขยับ พักไว้ก่อน
-                            if (++blindTaps >= 4) { blindTaps = 0; nextScanMs = now + 5000L }
-                        } else blindTaps = 0
+                            // แตะ 2 ครั้งแล้วไม่เจอหลอดเลือดเลย = น่าจะเป็นฉากที่ขยับ พักไว้ก่อน
+                            if (++blindTaps >= 2) { blindTaps = 0; nextScanMs = now + 10000L }
+                        }
                     } else if (now > scanDeadline) {
                         scanning = false
                         MotionScan.cancel()
@@ -307,8 +307,6 @@ class HelperAccessibilityService : AccessibilityService() {
                     Vision.resetMotion()
                     checkMs = now
                 }
-                // ไปทิศเดิมนานเกินไป (เช่น ไถลตามกำแพง) ให้เปลี่ยนทาง
-                if (walkActive && now - headingSinceMs > 12000L) stuckCount = 2
 
                 var d = chooseWalkDirection(now)
                 // มีกำแพงอยู่ข้างหน้าบนมินิแมพ: เบนออกก่อนชน
@@ -377,7 +375,7 @@ class HelperAccessibilityService : AccessibilityService() {
         val cur = dirIdx % 8
         if (stuckCount < 2) return cur
         stuckCount = 0
-        BotLog.add("เดินไม่ไป/ไปทิศเดิมนานเกิน: ${patrolLabels[cur]}", "stuck$now")
+        BotLog.add("เดินไม่ไป เปลี่ยนทิศจาก ${patrolLabels[cur]}", "stuck$now")
         // จำทิศที่เพิ่งติดไว้ จะได้ไม่วนกลับไปชนซ้ำ
         if (now - lastStuckMs > 8000L) badDirs.clear()
         lastStuckMs = now
