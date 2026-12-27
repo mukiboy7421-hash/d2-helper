@@ -63,3 +63,26 @@ object Stats {
         return "⏱ เวลาฟาร์ม $time\n💰 ทองที่กดเก็บ ~$gold ($goldPiles กอง)\n🧪 กดยา $potions ครั้ง$alert"
     }
 }
+
+// บันทึกว่าบอททำอะไร ตอนไหน (เก็บ 600 บรรทัดล่าสุด จนกว่าแอปจะถูกปิด)
+object BotLog {
+    private val lines = ArrayDeque<String>()
+    private var lastKey = ""
+    private val clock = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
+
+    // key เดิมติดกันไม่บันทึกซ้ำ
+    @Synchronized fun add(message: String, key: String = message) {
+        if (key == lastKey) return
+        lastKey = key
+        lines.addLast("${clock.format(java.util.Date())} $message")
+        while (lines.size > 600) lines.removeFirst()
+    }
+
+    @Synchronized fun text(): String =
+        if (lines.isEmpty()) "ยังไม่มีบันทึก" else lines.joinToString("\n")
+
+    @Synchronized fun clear() {
+        lines.clear()
+        lastKey = ""
+    }
+}

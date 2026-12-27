@@ -188,6 +188,7 @@ class HelperAccessibilityService : AccessibilityService() {
                     if (fightStartMs == 0L) fightStartMs = now
                     // ตีนานเกินไปโดยมอนไม่ตาย (อาจอยู่หลังกำแพง) ให้เดินหนีไปก่อน
                     if (now - fightStartMs > 10000L) {
+                        BotLog.add("ตีเกิน 10 วิ มอนไม่ตาย ข้ามไป 3 วิ", "skip$now")
                         ignoreEnemyUntil = now + 3000L
                         fightStartMs = 0L
                         stuckCount = 2
@@ -332,7 +333,8 @@ class HelperAccessibilityService : AccessibilityService() {
                 walkY = jy + dy * r
                 if (!walkActive) startWalk(jx, jy)
                 handler.postDelayed(this, 150L)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                BotLog.add("ลูปบอทผิดพลาด: ${e.javaClass.simpleName}: ${e.message}")
                 busy = false
                 handler.postDelayed(this, 400L)
             }
@@ -349,6 +351,7 @@ class HelperAccessibilityService : AccessibilityService() {
         val offsets = intArrayOf(4, 3, 5, 2, 6, 1, 7)
         val d = (escapeBase + offsets[escapeStep % offsets.size]) % 8
         escapeStep++
+        BotLog.add("มินิแมพไม่ขยับ ลองออกทาง ${patrolLabels[d]} (ครั้งที่ $escapeStep)", "esc$now")
         dirIdx = d
         headingSinceMs = now
         stuckCount = 0
@@ -374,6 +377,7 @@ class HelperAccessibilityService : AccessibilityService() {
         val cur = dirIdx % 8
         if (stuckCount < 2) return cur
         stuckCount = 0
+        BotLog.add("เดินไม่ไป/ไปทิศเดิมนานเกิน: ${patrolLabels[cur]}", "stuck$now")
         // จำทิศที่เพิ่งติดไว้ จะได้ไม่วนกลับไปชนซ้ำ
         if (now - lastStuckMs > 8000L) badDirs.clear()
         lastStuckMs = now
@@ -516,6 +520,9 @@ class HelperAccessibilityService : AccessibilityService() {
 
     private fun setStatus(msg: String) {
         AppState.lastStatus = msg
+        val action = msg.substringAfter("• ")
+        val enemy = if (AppState.enemyFound) "มอน ${(AppState.enemyDist * 100).toInt()}%" else "ไม่เห็นมอน"
+        BotLog.add("$action | HP ${AppState.lastHpPercent}% | $enemy", action)
         handler.post { statusText?.text = msg }
     }
 

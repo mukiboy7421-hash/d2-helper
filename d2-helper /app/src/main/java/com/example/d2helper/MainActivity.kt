@@ -126,6 +126,7 @@ class MainActivity : AppCompatActivity() {
         })
         root.addView(tune)
 
+        root.addView(actionButton("📋  สถานะและ log", CARD, GOLD) { showLog() })
         root.addView(actionButton("1  เปิดสิทธิ์แสดงทับแอปอื่น", CARD, WHITE) {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         })
@@ -156,6 +157,34 @@ class MainActivity : AppCompatActivity() {
 
         setContentView(scroll)
         refreshStatus()
+    }
+
+    private fun showLog() {
+        val report = "จับภาพ: ${if (AppState.captureActive) "ทำงาน" else "หยุด"}\n" +
+            "บอท: ${if (AppState.isRunning) "กำลังเดิน" else "พัก"}\n" +
+            "ล่าสุด: ${AppState.lastStatus}\n" +
+            "ภาพ: ${AppState.debugLine}\n" +
+            "${Stats.text()}\n\n${BotLog.text()}"
+        val view = ScrollView(this).apply {
+            addView(TextView(this@MainActivity).apply {
+                text = report
+                textSize = 12f
+                setTextIsSelectable(true)
+                setPadding(dp(18), dp(12), dp(18), dp(12))
+            })
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("สถานะและ log")
+            .setView(view)
+            .setPositiveButton("คัดลอก") { _, _ ->
+                val clip = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                clip.setPrimaryClip(android.content.ClipData.newPlainText("D2 Helper log", report))
+                Toast.makeText(this, "คัดลอกแล้ว", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("ล้าง log") { _, _ -> BotLog.clear() }
+            .setNegativeButton("ปิด", null)
+            .show()
+        view.post { view.fullScroll(android.view.View.FOCUS_DOWN) }
     }
 
     private fun slider(

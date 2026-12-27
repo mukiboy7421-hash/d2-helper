@@ -187,7 +187,8 @@ class ScreenMonitorService : Service() {
                     scanLoot(bmp, w, h, now)
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            BotLog.add("วิเคราะห์ภาพผิดพลาด: ${e.javaClass.simpleName}: ${e.message}")
         } finally {
             try { image.close() } catch (_: Exception) {}
             try { if (bmp != null && !bmp.isRecycled) bmp.recycle() } catch (_: Exception) {}
